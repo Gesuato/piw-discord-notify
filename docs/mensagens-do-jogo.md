@@ -566,7 +566,9 @@ LOCAL da tela, emitido ao reproduzir a corrida).
 - Chaves (`cs`): Bronze 21287, Silver 21288, Golden 21289, Crystal 25675. Baús: Sapphire 90324, Topaz 90323, Emerald 90322, Dimensional Stone
   90321 (+ Silver/Golden Key). Dungeons (`d3`, `dungeonKey` → categoria): `fogo` Shiny Ponyta, `dz_mightyena`, `dz_hippowdon` (bronze);
   `dz_drapion`, `dz_excadrill`, `dz_bisharp`, `dz_breloom` (silver); `dz_shiny_sylveon`, `dz_mega_altaria`, `dz_mega_absol`, `dz_mega_excadrill`,
-  `dz_shiny_leafeon` (golden); `dz_natal` (crystal). Toda dungeon existe nas 4 regiões (`tab`): kanto Lv 80+, outland 150+, orre 500+,
+  `dz_shiny_leafeon` (golden); `dz_natal` (crystal). **Chave é item pessoal**: `family-action item deposit` responde "Este item é pessoal e
+  não pode ser depositado no baú da família." (conta4, 03/12/2026) — guardada, fica no Depot comum. A corrida só começa na cidade, fora de
+  hunt (confirmado pelo usuário na conta4 em 03/12/2026; janela de convite: "Online, em cidade, fora de hunt e com nível da faixa"). Toda dungeon existe nas 4 regiões (`tab`): kanto Lv 80+, outland 150+, orre 500+,
   nightmare 2000+ (`d6` = max(início da faixa, `minLevel`); johto desligada). Bloqueios da tela: "você já está numa corrida", "requer Lv N",
   "sem <chave>", "crie uma equipe pra Dupla/Trio", "as Dungeons estão fechadas agora".
 

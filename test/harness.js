@@ -1697,7 +1697,7 @@ function loadRaidModule(cfg, init) {
 
 // ---- Dungeons (v3.68.0): `// ---- Dungeons` até `// ---- Raid Mundial`.
 // `init.game` = servidor falso { access, level, keys{ itemId: qtd }, family{ itemId: qtd }, failStart (texto) }: GET /api/dungeon devolve o
-// estado; POST create/start gasta a chave e abre a corrida (`state.game.activeRunId`); `state.endRun(outcome)` termina a corrida com 3 baús;
+// estado (`depot` = Depot comum, `cityFails` = quantas vezes o start recusa por "cidade"); POST create/start gasta a chave e abre a corrida (`state.game.activeRunId`); `state.endRun(outcome)` termina a corrida com 3 baús;
 // POST chest escolhe. `state.sent` = enviados ao jogo; `state.switches` = switchHunt; `state.withdraws` = retiradas da família;
 // `state.env` liga os bloqueios (tripRunning, hold, raid, inv). Timers rodam na hora e avançam o relógio (`clock.now`).
 const DG_START = '    // ---- Dungeons (v3.68.0)';
@@ -1710,7 +1710,7 @@ function loadDungeonModule(cfg, init) {
     const mod = src.slice(a, b);
     const clock = { now: init.now || Date.UTC(2026, 11, 3, 15, 0, 0) };
     const store = Object.assign({}, init.store || {});
-    const g = Object.assign({ access: 'public', level: 300, keys: {}, family: {}, runs: 0, activeRunId: null, last: null, party: null }, init.game || {});
+    const g = Object.assign({ access: 'public', level: 300, keys: {}, family: {}, depot: {}, cityFails: 0, runs: 0, activeRunId: null, last: null, party: null }, init.game || {});
     let familyAt = 1;
     const state = { logs: [], hooks: [], sent: [], switches: [], withdraws: [], calls: [], store, clock, game: g, env: { tripRunning: false, hold: false, raid: null, inv: false } };
     state.endRun = (outcome, extra) => {
@@ -1754,11 +1754,14 @@ function loadDungeonModule(cfg, init) {
             const body = opts?.body ? JSON.parse(opts.body) : null;
             state.calls.push({ url, method: opts?.method || 'GET', body });
             return Promise.resolve().then(() => {
+                if (url === '/api/game/depot') { if (init.depotFail) throw new Error(init.depotFail); return { depot: Object.entries(g.depot).filter(([, q]) => q > 0).map(([id, q]) => ({ id: Number(id), name: 'item', quantity: q })) }; }
+                if (url === '/api/game/depot/move') { const q = g.depot[body.itemId] || 0; g.depot[body.itemId] = 0; g.keys[body.itemId] = (g.keys[body.itemId] || 0) + q; return { ok: true }; }
                 if (url === '/api/dungeon') return JSON.parse(JSON.stringify({ access: g.access, isAdmin: false, me: { id: 'c1', level: g.level }, keys: g.keys, party: g.party, activeRunId: g.activeRunId, last: g.last, serverNow: clock.now }));
                 if (url === '/api/dungeon/action') {
                     if (body.action === 'create' || body.action === 'update') { g.sel = { dungeonKey: body.dungeonKey, tab: body.tab, difficulty: body.difficulty, mode: body.mode }; g.party = { mode: body.mode, leaderId: 'c1' }; return { ok: true }; }
                     if (body.action === 'start') {
                         if (g.failStart) throw new Error(g.failStart);
+                        if (g.cityFails > 0) { g.cityFails--; throw new Error('Você precisa estar numa cidade, fora de hunt.'); }
                         const id = { bronze: 21287, silver: 21288, golden: 21289, crystal: 25675 }[g.sel.difficulty];
                         if (!(g.keys[id] > 0)) throw new Error('sem chave');
                         g.keys[id]--; g.runs++; g.activeRunId = `run${g.runs}`; g.party = null;

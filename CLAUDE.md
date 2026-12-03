@@ -605,6 +605,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `dungeon-campos`, `dungeon-ciclo`, `dungeon-cidade`, `dungeon-inicio`, `dungeon-fim`, `dungeon-bau`, `dungeon-chaves-familia`, `dungeon-volta`,
   `dungeon-espera`, `dungeon-erro`, `dungeon-desisti`. Teste: `node test/dungeon.test.js` (`loadDungeonModule`: `init.game` = servidor falso,
   `state.endRun(outcome)` termina a corrida, `state.env` liga bloqueios).
+  v3.68.1 (conta4, 03/12/2026): **chave de Dungeon é ITEM PESSOAL** — o guardar levou "Bronze Dimensional Key: Este item é pessoal e não pode
+  ser depositado no baú da família." Logo a família nunca tem chave: `dgStoredKeys` olha 1º o Depot comum (`GET /api/game/depot`, retirada
+  `POST /api/game/depot/move { itemId, dir:'withdraw' }`, pilha inteira) e depois a família (`dgFetchStored`, log `dungeon-chaves-guardadas`).
+  O usuário confirmou que a corrida SÓ sai na cidade (janela: "Online, em cidade, fora de hunt"); recusa do start que fala de cidade/hunt
+  (`DG_CITY_ERR_RE`) = `leave-hunt` + `set-city` na marra e tenta de novo 1x sem contar falha (casos 12–13 do teste).
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10
   Johto), tudo por REST — `GET /api/game/gyms` (`details[].owned/cooldownMs/bonus.state/npcTeam`, `badges/total`, `badgePerk` = +1% XP

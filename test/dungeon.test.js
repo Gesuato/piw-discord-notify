@@ -182,5 +182,33 @@ const lastCreate = (state) => [...state.calls].reverse().find(c => c.body && (c.
         assert(starts(t.state) === 0 && /fechadas/.test(t.api.dgWaitNote || ''), '11: fechadas');
     }
 
+    // 12) v3.68.1: chave é item pessoal (o jogo não deixa pôr na família): as guardadas vêm do Depot comum, pilha inteira, antes da família
+    {
+        const { api, state } = loadDungeonModule({}, { huntSlug: 'rhyhorn', game: { keys: {}, depot: { [BRONZE]: 4, [SILVER]: 2 }, family: { [BRONZE]: 1 } } });
+        await api.dgTick();
+        const mv = state.calls.filter(c => c.url === '/api/game/depot/move');
+        assert(mv.length === 1 && mv[0].body.itemId === BRONZE && mv[0].body.dir === 'withdraw', '12: tirou só a Bronze do Depot: ' + JSON.stringify(mv));
+        assert(state.withdraws.length === 1 && state.withdraws[0].quantity === 1, '12: e a 1 da família');
+        assert(state.sent.some(m => m.type === 'leave-hunt') && starts(state) === 1, '12: na cidade e começou');
+        assert(state.game.keys[BRONZE] === 4, '12: 5 trazidas, 1 gasta');
+        // Depot fora do ar: ainda olha a família
+        const t = loadDungeonModule({}, { huntSlug: 'rhyhorn', depotFail: 'HTTP 500', game: { keys: {}, family: { [BRONZE]: 2 } } });
+        await t.api.dgTick();
+        assert(starts(t.state) === 1, '12: Depot com erro, família serve');
+    }
+
+    // 13) v3.68.1: o servidor recusa por não estar na cidade (o script achava que estava): leave-hunt + set-city na marra e tenta de novo, sem contar falha
+    {
+        const { api, state } = loadDungeonModule({}, { huntSlug: null, game: { keys: { [BRONZE]: 2 }, cityFails: 1 } });
+        await api.dgTick();
+        assert(starts(state) === 2 && state.game.runs === 1, '13: 2ª tentativa passou');
+        assert(state.sent.some(m => m.type === 'set-city') && state.sent.some(m => m.type === 'leave-hunt'), '13: forçou a cidade');
+        assert(!state.logs.some(([k]) => k === 'dungeon-erro'), '13: não contou como falha');
+        // recusa repetida: só uma forçada por corrida, depois conta falha normal
+        const t = loadDungeonModule({}, { huntSlug: null, game: { keys: { [BRONZE]: 2 }, cityFails: 5 } });
+        await t.api.dgTick();
+        assert(t.state.logs.filter(([k]) => k === 'dungeon-erro').length === 1 && t.api.dgRetryAt > t.clock.now, '13: 2ª recusa = falha com espera');
+    }
+
     console.log('dungeon.test: ok');
 })().catch(err => { console.error(err); process.exit(1); });

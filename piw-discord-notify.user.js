@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.68.0
+// @version      3.68.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.68.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.68.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -115,7 +115,7 @@
         dungeonKeys: { bronze: true, silver: false, golden: false, crystal: false },   // ...quais chaves gastar (ordem: Crystal → Golden → Silver → Bronze)
         dungeonPick: { bronze: 'fogo', silver: 'dz_drapion', golden: 'dz_shiny_sylveon', crystal: 'dz_natal' },   // ...dungeon de cada categoria
         dungeonTab: 'kanto',    // ...região: kanto | outland | orre | nightmare | auto (a mais alta que o nível do treinador abre)
-        dungeonFromFamily: true, // ...sem chave na mochila: tira as dos tipos marcados do depósito da família
+        dungeonFromFamily: true, // ...sem chave na mochila: traz as dos tipos marcados do Depot comum (v3.68.1: chave é item pessoal) e da família
         dungeonReturnHunt: true, // ...acabaram as chaves: cura na Joy e volta para a hunt de onde saiu
         dungeonAlertRun: false, // ...avisar no canal de Alertas a cada corrida (o fim do ciclo avisa sempre)
         bossResumeEnabled: true, // v3.43.0 Auto Boss do jogo: retomar quando parar sem terminar (erro, saiu da arena, reconexão)
@@ -7531,6 +7531,8 @@
 
     const DG_URL = '/api/dungeon';
     const DG_ACTION_URL = '/api/dungeon/action';
+    const DG_DEPOT_URL = '/api/game/depot';            // v3.68.1: Depot comum (pessoal) — onde as chaves guardadas ficam
+    const DG_DEPOT_MOVE_URL = '/api/game/depot/move';
     const DG_KEY_ITEM = { bronze: 21287, silver: 21288, golden: 21289, crystal: 25675 };   // `cs` do bundle
     const DG_CATS = ['crystal', 'golden', 'silver', 'bronze'];                             // ordem de gasto
     const DG_CAT_LABEL = { bronze: 'Bronze', silver: 'Silver', golden: 'Golden', crystal: 'Crystal' };
@@ -7739,49 +7741,73 @@
         logEvent('dungeon-cidade', { hunt: h, pelaTela: chegou, tela });
         await dgSleep(DG_LEAVE_WAIT_MS);
     }
-    // Chaves dos tipos marcados no depósito da família: [{ cat, qty }] (pede `family-get` se o último frame é velho).
-    async function dgFamilyKeys() {
-        if (typeof familyDepotItems !== 'function') return [];
-        if (typeof familyDepotAt === 'function' && Date.now() - familyDepotAt() > DG_FAMILY_FRESH_MS) {
-            const t0 = familyDepotAt();
-            if (sendGame({ type: 'family-get' })) {
-                const ini = Date.now();
-                while (familyDepotAt() === t0 && Date.now() - ini < DG_FAMILY_WAIT_MS) await dgSleep(250);
-                if (familyDepotAt() === t0) logEvent('dungeon-chaves-familia', { fase: 'leitura', ok: false, motivo: 'a família não respondeu' });
+    // v3.68.1 (conta4, 03/12/2026): chave de Dungeon é ITEM PESSOAL — o guardar na cidade levou "Bronze Dimensional Key: Este item é pessoal
+    // e não pode ser depositado no baú da família." Então as chaves guardadas ficam no Depot comum (o pessoal): ele é a 1ª fonte; a família
+    // fica como 2ª (não deve ter chave, mas não custa olhar). Chaves dos tipos marcados fora da mochila: [{ cat, qty, from }].
+    async function dgStoredKeys() {
+        const out = [];
+        try {
+            const r = await gameApi(DG_DEPOT_URL);
+            const lista = Array.isArray(r?.depot) ? r.depot : Array.isArray(r?.items) ? r.items : [];
+            for (const cat of dgCatsOn()) {
+                const it = lista.find(i => Number(i?.id ?? i?.itemId) === DG_KEY_ITEM[cat]);
+                const q = Math.max(0, Number(it?.quantity) || 0);
+                if (q > 0) out.push({ cat, qty: q, from: 'depot' });
             }
+        } catch (err) { logEvent('dungeon-chaves-guardadas', { fase: 'leitura', fonte: 'depot', ok: false, motivo: String(err?.message || err) }); }
+        if (typeof familyDepotItems === 'function') {
+            if (typeof familyDepotAt === 'function' && Date.now() - familyDepotAt() > DG_FAMILY_FRESH_MS) {
+                const t0 = familyDepotAt();
+                if (sendGame({ type: 'family-get' })) {
+                    const ini = Date.now();
+                    while (familyDepotAt() === t0 && Date.now() - ini < DG_FAMILY_WAIT_MS) await dgSleep(250);
+                    if (familyDepotAt() === t0) logEvent('dungeon-chaves-guardadas', { fase: 'leitura', fonte: 'familia', ok: false, motivo: 'a família não respondeu' });
+                }
+            }
+            for (const cat of dgCatsOn()) { const q = dgFamilyQty(cat); if (q > 0) out.push({ cat, qty: q, from: 'familia' }); }
         }
         dgFamilyCheckedAt = Date.now();
-        return dgCatsOn().map(cat => ({ cat, qty: dgFamilyQty(cat) })).filter(x => x.qty > 0);
+        return out;
     }
-    async function dgFetchFromFamily(lista) {
-        dgEnsureCycle('família');
+    // Traz as chaves para a mochila na cidade: Depot = `POST /api/game/depot/move { itemId, dir:'withdraw' }` (a pilha inteira, como a
+    // evolução); família = `family-action item withdraw` com a quantidade.
+    async function dgFetchStored(lista) {
+        dgEnsureCycle('chaves guardadas');
         dgFlow = true;
         let trouxe = 0;
         try {
             await dgEnsureCity();
-            dgPhase = 'buscando chaves na família'; dgNotify();
+            dgPhase = 'buscando chaves no Depot/família'; dgNotify();
             for (const x of lista) {
-                const r = typeof familyItemWithdraw === 'function' ? await familyItemWithdraw(DG_KEY_ITEM[x.cat], x.qty, dgItemName(DG_KEY_ITEM[x.cat])) : { ok: false, motivo: 'módulo da família indisponível' };
-                logEvent('dungeon-chaves-familia', { chave: x.cat, qtd: x.qty, ok: Boolean(r?.ok), motivo: r?.motivo || null });
+                const itemId = DG_KEY_ITEM[x.cat];
+                let r;
+                try {
+                    if (x.from === 'depot') { await gameApi(DG_DEPOT_MOVE_URL, { method: 'POST', body: JSON.stringify({ itemId, dir: 'withdraw' }) }); r = { ok: true }; }
+                    else r = typeof familyItemWithdraw === 'function' ? await familyItemWithdraw(itemId, x.qty, dgItemName(itemId)) : { ok: false, motivo: 'módulo da família indisponível' };
+                } catch (err) { r = { ok: false, motivo: String(err?.message || err) }; }
+                logEvent('dungeon-chaves-guardadas', { fonte: x.from, chave: x.cat, qtd: x.qty, ok: Boolean(r?.ok), motivo: r?.motivo || null });
                 if (r?.ok) trouxe += x.qty;
                 await dgSleep(DG_AFTER_MOVE_MS);
             }
         } finally { dgFlow = false; dgPhase = null; }
         if (!trouxe) {
             dgFails++; dgRetryAt = Date.now() + DG_ERR_RETRY_MS;
-            if (dgFails >= DG_MAX_FAILS) await dgGiveUp('não consegui tirar as chaves da família');
+            if (dgFails >= DG_MAX_FAILS) await dgGiveUp('não consegui tirar as chaves do Depot/família');
             return;
         }
         dgFails = 0;
-        const s = await dgRead('chaves da família');
+        const s = await dgRead('chaves guardadas');
         const p = s ? dgNextPick(s) : null;
         if (p?.cat && !dgBlockedReason()) await dgStartFlow(p);
         else dgWantNow = true;
     }
+    // A janela do jogo: só "online, em cidade, fora de hunt". Recusa que fala de cidade/hunt = o servidor ainda nos vê na hunt.
+    const DG_CITY_ERR_RE = /cidade|hunt|city/i;
     async function dgStartFlow(pick) {
         dgEnsureCycle('tique');
         dgFlow = true; dgPhase = 'iniciando'; dgNotify();
         const sel = { dungeonKey: pick.key, tab: pick.tab, difficulty: pick.cat, mode: 'solo' };
+        let forcar = false;
         try {
             await dgEnsureCity();
             dgPhase = 'iniciando';
@@ -7797,13 +7823,21 @@
             dgFails = 0; dgRetryAt = 0;
             const c = dgCycle;
             if (c) { c.started++; c.cats[pick.cat] = (c.cats[pick.cat] || 0) + 1; dgSave(); }
-            logEvent('dungeon-inicio', { dungeon: pick.key, nome: dgName(pick.key), regiao: pick.tab, chave: pick.cat, chavesAntes: dgBagQty(pick.cat), runId: resp?.runId ?? resp?.activeRunId ?? null, corrida: c?.started || null });
+            logEvent('dungeon-inicio', { dungeon: pick.key, nome: dgName(pick.key), regiao: pick.tab, chave: pick.cat, chavesAntes: dgBagQty(pick.cat), runId: resp?.runId ?? resp?.activeRunId ?? null, corrida: c?.started || null, forcouCidade: Boolean(pick.forcou) });
         } catch (err) {
             const erro = String(err?.message || err);
-            dgFails++; dgRetryAt = Date.now() + DG_ERR_RETRY_MS;
-            logEvent('dungeon-erro', { fase: 'inicio', erro, dungeon: pick.key, regiao: pick.tab, chave: pick.cat, falhas: dgFails });
-            if (dgFails >= DG_MAX_FAILS) { dgFlow = false; dgPhase = null; await dgGiveUp(`o jogo recusou ${dgFails}x (${erro})`); return; }
+            if (DG_CITY_ERR_RE.test(erro) && !pick.forcou) {   // 1x por corrida: leave-hunt + set-city na marra e tenta de novo, sem contar falha
+                forcar = true;
+                logEvent('dungeon-cidade', { forcado: true, erro, hunt: huntSlug || null });
+                sendGame({ type: 'leave-hunt' });
+                sendGame({ type: 'set-city', slug: 'cerulean' });
+            } else {
+                dgFails++; dgRetryAt = Date.now() + DG_ERR_RETRY_MS;
+                logEvent('dungeon-erro', { fase: 'inicio', erro, dungeon: pick.key, regiao: pick.tab, chave: pick.cat, falhas: dgFails });
+                if (dgFails >= DG_MAX_FAILS) { dgFlow = false; dgPhase = null; await dgGiveUp(`o jogo recusou ${dgFails}x (${erro})`); return; }
+            }
         } finally { dgFlow = false; if (dgPhase === 'iniciando') dgPhase = null; }
+        if (forcar) { await dgSleep(DG_LEAVE_WAIT_MS * 2); await dgStartFlow(Object.assign({}, pick, { forcou: true })); return; }
         await dgRead('depois do start');
     }
     async function dgPickChest(last) {
@@ -7931,16 +7965,16 @@
             await dgStartFlow(pick);
             return;
         }
-        // sem chave usável na mochila: a família
+        // sem chave usável na mochila: Depot comum e família (v3.68.1)
         const nivelBaixo = /abaixo do mínimo/.test(pick.motivo || '') || !dgCatsOn().length;
         if (!nivelBaixo && cfg.dungeonFromFamily !== false && (dgCycle || dgWantNow || now - dgFamilyCheckedAt >= DG_FAMILY_RECHECK_MS)) {
-            const fam = await dgFamilyKeys();
-            if (fam.length) {
+            const guardadas = await dgStoredKeys();
+            if (guardadas.length) {
                 const b2 = dgBlockedReason();
                 if (b2) { dgWantNow = true; dgSetWait(b2); return; }
                 dgWantNow = false; dgSetWait(null);
-                logEvent('dungeon-chaves-familia', { fase: 'buscar', chaves: fam.map(x => `${x.qty} ${DG_CAT_LABEL[x.cat]}`) });
-                await dgFetchFromFamily(fam);
+                logEvent('dungeon-chaves-guardadas', { fase: 'buscar', chaves: guardadas.map(x => `${x.qty} ${DG_CAT_LABEL[x.cat]} (${x.from === 'depot' ? 'Depot' : 'família'})`) });
+                await dgFetchStored(guardadas);
                 return;
             }
         }
@@ -11768,7 +11802,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             `Ginásios: ${d.gymEnabled ? ['insígnias', d.gymBonus !== false ? 'bônus' : '', d.gymRedo !== false ? 'refaz a cada 48 h' : ''].filter(Boolean).join(' + ') : 'desligados'}`,
             `Invasão: ${d.invEnabled ? `entra${invHours(d).length ? ` às ${invHours(d).map(h => `${h}h`).join(', ')}` : ' em toda janela'}${invKeepEnergy(d) ? `, reserva ${invKeepEnergy(d)}` : ''}` : 'desligada'}${d.invJennyEnabled ? ` + Jenny (${invJennyOffer(d) || 'sem oferta'})` : ''}`,
             `Raid: ${raidOn(d) ? `entra no Darkrai e reentra enquanto houver tempo de arena${d.raidFamilyEnabled ? ' (com a família)' : ''}` : 'desligada'}`,
-            `Dungeon: ${dgOn(d) ? `${dgCatsOn(d).map(c => `${DG_CAT_LABEL[c]} (${dgName(dgPick(d, c))})`).join(' → ') || 'nenhuma chave marcada'}, ${d.dungeonTab === 'auto' ? 'região pelo nível' : (DG_TABS.find(t => t.key === d.dungeonTab)?.label || 'Kanto')}${d.dungeonFromFamily !== false ? ' + chaves da família' : ''}${d.dungeonReturnHunt !== false ? ' + volta para a hunt' : ''}` : 'desligado'}`,
+            `Dungeon: ${dgOn(d) ? `${dgCatsOn(d).map(c => `${DG_CAT_LABEL[c]} (${dgName(dgPick(d, c))})`).join(' → ') || 'nenhuma chave marcada'}, ${d.dungeonTab === 'auto' ? 'região pelo nível' : (DG_TABS.find(t => t.key === d.dungeonTab)?.label || 'Kanto')}${d.dungeonFromFamily !== false ? ' + chaves do Depot/família' : ''}${d.dungeonReturnHunt !== false ? ' + volta para a hunt' : ''}` : 'desligado'}`,
             `Boss: ${bossOn(d) ? `retoma o Auto Boss${d.bossResumeOnLoss ? ' (até após derrota)' : ''}` : 'retomada desligada'}${d.bossRepeat !== false ? ' + repete até acabar as fichas' : ''}${d.bossReturnHunt !== false ? ' + volta para a hunt' : ''}${bossActive() ? ' · rodando' : ''}`,
             `Recarga: ${d.reloadEnabled ? `${d.reloadEveryMin}${d.reloadEveryMaxMin > d.reloadEveryMin ? `–${d.reloadEveryMaxMin}` : ''} min` : 'desligada'}`,
             holdActive() ? '⏸ esperando na cidade (botão do painel)' : '',
@@ -12205,10 +12239,10 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <div class="dn-hint">Quais chaves gastar e em qual dungeon (marcadas = gasta, nesta ordem):</div>
                         ${DG_CATS.map(c => `<div class="dn-inline"><label class="dn-toggle dn-toggle--sm"><input id="pg-dn-dg-k-${c}" type="checkbox"><span class="sw"></span>${DG_CAT_LABEL[c]}</label> <select id="pg-dn-dg-p-${c}" class="dn-input">${DG_LIST[c].map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></div>`).join('')}
                         <div class="dn-inline">Região <select id="pg-dn-dg-tab" class="dn-input"><option value="kanto">Kanto (Lv 80+)</option><option value="outland">Outland (Lv 150+)</option><option value="orre">Orre (Lv 500+)</option><option value="nightmare">Nightmare World (Lv 2000+)</option><option value="auto">Automático (a mais alta do meu nível)</option></select> <span class="dn-hint">(nível do treinador)</span></div>
-                        <label class="dn-toggle"><input id="pg-dn-dg-family" type="checkbox"><span class="sw"></span>Sem chave na mochila, buscar no depósito da família <span class="dn-hint">(tira todas as chaves dos tipos marcados; 1 movimento por tipo)</span></label>
+                        <label class="dn-toggle"><input id="pg-dn-dg-family" type="checkbox"><span class="sw"></span>Sem chave na mochila, buscar no Depot e na família <span class="dn-hint">(traz todas as chaves dos tipos marcados; a chave é item pessoal: o jogo não deixa pôr na família, ela fica no Depot)</span></label>
                         <label class="dn-toggle"><input id="pg-dn-dg-return" type="checkbox"><span class="sw"></span>Voltar para a hunt quando acabarem as chaves <span class="dn-hint">(a hunt de onde saiu; senão a hunt padrão da Parada na cidade)</span></label>
                         <label class="dn-toggle"><input id="pg-dn-dg-alert-run" type="checkbox"><span class="sw"></span>Avisar no canal de Alertas a cada corrida <span class="dn-hint">(resultado e baú; o fim do ciclo sempre avisa)</span></label>
-                        <p class="dn-help">Gasta primeiro as chaves mais raras: Crystal → Golden → Silver → Bronze (os baús das Bronze dão Silver e os das Silver dão Golden). A conta sai da hunt, cura na Joy e faz as corridas seguidas a partir da cidade; a corrida é resolvida pelo servidor e a tela só mostra o replay. Na vitória o script abre o 1º baú na hora. Sem chave na mochila, tira as da família (com a opção ligada) e continua. Quando não sobra chave nenhuma, cura e volta para a hunt. Enquanto o ciclo dura, viagem à cidade, parada na cidade, recarga, rotas e troca de líder esperam; a Invasão Rocket e a Raid entram entre uma corrida e outra. Dupla/Trio ficam com você (o script só joga Solo). As chaves ficam fora da venda e do guardar enquanto o módulo está ligado.</p>
+                        <p class="dn-help">Gasta primeiro as chaves mais raras: Crystal → Golden → Silver → Bronze (os baús das Bronze dão Silver e os das Silver dão Golden). A conta sai da hunt, cura na Joy e faz as corridas seguidas a partir da cidade; a corrida é resolvida pelo servidor e a tela só mostra o replay. Na vitória o script abre o 1º baú na hora. Sem chave na mochila, traz as guardadas no Depot (e na família, se houver) com a opção ligada e continua. Quando não sobra chave nenhuma, cura e volta para a hunt. Enquanto o ciclo dura, viagem à cidade, parada na cidade, recarga, rotas e troca de líder esperam; a Invasão Rocket e a Raid entram entre uma corrida e outra. Dupla/Trio ficam com você (o script só joga Solo). As chaves ficam fora da venda e do guardar enquanto o módulo está ligado.</p>
                         <div class="dn-actions">
                             <button type="button" class="dn-btn dn-btn--primary dn-btn--sm" id="pg-dn-dg-now" title="Confere as chaves (mochila e família) e começa a próxima corrida.">▶ Jogar agora</button>
                             <button type="button" class="dn-btn dn-btn--sm" id="pg-dn-dg-stop" title="Não começa corrida nova (a atual termina) e volta para a hunt.">■ Parar</button>
