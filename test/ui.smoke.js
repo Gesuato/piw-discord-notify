@@ -394,6 +394,18 @@ setTimeout(() => {
                 const cfgR = JSON.parse(window.localStorage.getItem('pgDiscordNotifyCfg'));
                 log('raid família: ' + JSON.stringify(cfgR.raidFamilyPokes) + ' pos=' + cfgR.raidQueuePos + ' | sel=' + $('#pg-dn-raidfam-sel').textContent.trim().slice(0, 60) + ' | status=' + $('#pg-dn-raidfam-status').textContent);
                 if (!cfgR.raidFamilyEnabled || !(cfgR.raidFamilyPokes || []).some(x => x.id === 'cuid-bagon-1') || cfgR.raidQueuePos !== 2) errors.push('raid família: escolha não foi salva'); }
+            // v3.68.0: aba Dungeon → ligar, marcar Silver com Bisharp, região Outland, salvar e conferir no cfg; status/linhas renderizam
+            panel.querySelector('.dn-tab[data-tab=dungeon]').click();
+            $('#pg-dn-dg').checked = true; fire($('#pg-dn-dg'), 'change');
+            $('#pg-dn-dg-k-silver').checked = true; fire($('#pg-dn-dg-k-silver'), 'change');
+            $('#pg-dn-dg-p-silver').value = 'dz_bisharp'; fire($('#pg-dn-dg-p-silver'), 'change');
+            $('#pg-dn-dg-tab').value = 'outland'; fire($('#pg-dn-dg-tab'), 'change');
+            $('#pg-dn-save').click();
+            { const cfgD = JSON.parse(window.localStorage.getItem('pgDiscordNotifyCfg'));
+                log('dungeon: ' + JSON.stringify({ on: cfgD.dungeonEnabled, keys: cfgD.dungeonKeys, pick: cfgD.dungeonPick, tab: cfgD.dungeonTab }) + ' | status=' + $('#pg-dn-dg-status').textContent);
+                if (!cfgD.dungeonEnabled || !cfgD.dungeonKeys.bronze || !cfgD.dungeonKeys.silver || cfgD.dungeonPick.silver !== 'dz_bisharp' || cfgD.dungeonTab !== 'outland') errors.push('dungeon: config não foi salva');
+                if (!$('#pg-dn-dg-status').textContent.startsWith('Dungeons')) errors.push('dungeon: status vazio');
+                $('#pg-dn-dg').checked = false; fire($('#pg-dn-dg'), 'change'); $('#pg-dn-save').click(); }
 
             // v3.30.0: frame `guild` (formato do bundle), `guild-dirty` e um `guild-action` enviado pela tela passam sem erro e entram no log
             recv({ type: 'guild', guild: { id: 'g1', name: 'Guilda', tag: 'GLD', tier: 1, points: 12, members: 3, slots: 5, maxSlots: 11, nextSlot: { points: 50, gold: 100000 }, goldDonated: 2500, bonusPct: 1.5, online: 2 },

@@ -585,6 +585,26 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `raidHolding()` segura tudo (via `invBusy`) e `raidKeepsPoke(id)` tira time original e escolhidos da venda e do guardar; os
   escolhidos nunca viram comida do breeding. Helpers fora do módulo: `pokesSnapshot()`, `familyDepotPokes()`. Casos 11–12 do
   `test/raid.test.js` (`init.game = { pokes, family }`, `init.famFail`); seleção no painel no `test/ui.smoke.js`.
+- Dungeons (v3.68.0, aba própria 🏰 Dungeon (`TABS` id `dungeon`), `cfg.dungeonEnabled`/`dungeonKeys { bronze, silver, golden, crystal }`/
+  `dungeonPick { cat: dungeonKey }`/`dungeonTab` (kanto|outland|orre|nightmare|auto)/`dungeonFromFamily`/`dungeonReturnHunt`/`dungeonAlertRun`;
+  módulo `// ---- Dungeons (v3.68.0)` antes da Raid Mundial; patch de 01/12/2026 + bundle de 03/12/2026, `docs/mensagens-do-jogo.md` → "Dungeons";
+  respostas ainda NÃO vistas no log — `dungeon-campos`): pedido do usuário em 03/12/2026 ("não tem auto dungeon; pegar as chaves no estoque da
+  família caso não tenha e voltar pra hunt caso não tenha mais chaves; escolher quais chaves rodar, só bronze ou todas na ordem sugerida").
+  Tudo REST: `GET /api/dungeon` (estado, `keys{ itemId }`, `activeRunId`, `last`) e `POST /api/dungeon/action` (Solo = `create { dungeonKey, tab,
+  difficulty, mode:'solo' }` + `start`; com equipe aberta, `update` + `start`; baú `chest { runId, index:0 }` na hora). A corrida é resolvida no
+  servidor e o mapa `dungeon_*` é "cidade" para a tela (sem enter-hunt), então o CICLO roda da cidade: `dgTick` (20 s) → chave usável na mochila
+  (ordem Crystal → Golden → Silver → Bronze, só as marcadas; nível do treinador ≥ mínimo da região) → `dgStartFlow` (leave-hunt +
+  `nudgeClientToCity`, `joy-heal`, create+start) → espera `activeRunId` sumir → conta o `last` (`dgOnRunEnd`, só corridas que o ciclo começou) →
+  próxima. Mochila sem chave: `dgFamilyKeys` (family-get se velho) e `dgFetchFromFamily` tira TODAS as chaves dos tipos marcados (1 movimento por
+  tipo, `familyItemWithdraw`) — fora do ciclo a família é conferida no máx. a cada 30 min. Nada em lugar nenhum: `dgFinish` cura e
+  `switchHunt(from, 1, 'dungeon-volta')` (origem lembrada em `localStorage.pgDiscordNotifyDungeon`, senão `idleTarget()`), aviso do fim do ciclo
+  em Alertas (corridas, vitórias, baús). `dgBusy()` (ciclo aberto) entra em `invBusy()`/`invBusyReason()` (viagem, parada, recarga, rotas, troca
+  de líder, cura esperam); `dgRunActive()` (corrida rodando, leitura < 60 s) segura a entrada da Invasão e da Raid, que passam na frente ENTRE
+  corridas. Equipe Dupla/Trio aberta = não mexe. 3 recusas seguidas = encerra e espera 30 min. `dgKeepsItem` tira as chaves da venda e do guardar
+  com o módulo ligado. Botões "▶ Jogar agora" (`dgNow`), "■ Parar" (`dgStop`: a corrida atual termina, depois volta) e "⟳ Ler estado". Logs
+  `dungeon-campos`, `dungeon-ciclo`, `dungeon-cidade`, `dungeon-inicio`, `dungeon-fim`, `dungeon-bau`, `dungeon-chaves-familia`, `dungeon-volta`,
+  `dungeon-espera`, `dungeon-erro`, `dungeon-desisti`. Teste: `node test/dungeon.test.js` (`loadDungeonModule`: `init.game` = servidor falso,
+  `state.endRun(outcome)` termina a corrida, `state.env` liga bloqueios).
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10
   Johto), tudo por REST — `GET /api/game/gyms` (`details[].owned/cooldownMs/bonus.state/npcTeam`, `badges/total`, `badgePerk` = +1% XP

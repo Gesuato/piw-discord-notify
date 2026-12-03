@@ -1695,4 +1695,104 @@ function loadRaidModule(cfg, init) {
     return { api, state, clock, cfg: ctx.cfg };
 }
 
-module.exports = { loadRaidModule, loadSellModule, loadMarketModule, loadProfModule, loadInvasionModule, loadGymModule, loadHoldModule, loadBossModule, loadHumanModule, loadFarmModule, loadGuildModule, loadBreedModule, loadSlotModule, loadEvolveModule, loadDetailsModule, loadGiftModule, loadIdleModule, loadHealModule, loadSupplyModule, loadDepositModule, loadClanModule, loadLevelModule, loadReloadModule, loadDailyModule, loadCatchModule, loadPokeSellModule, loadBallsModule, loadTripModule, team, assert };
+// ---- Dungeons (v3.68.0): `// ---- Dungeons` até `// ---- Raid Mundial`.
+// `init.game` = servidor falso { access, level, keys{ itemId: qtd }, family{ itemId: qtd }, failStart (texto) }: GET /api/dungeon devolve o
+// estado; POST create/start gasta a chave e abre a corrida (`state.game.activeRunId`); `state.endRun(outcome)` termina a corrida com 3 baús;
+// POST chest escolhe. `state.sent` = enviados ao jogo; `state.switches` = switchHunt; `state.withdraws` = retiradas da família;
+// `state.env` liga os bloqueios (tripRunning, hold, raid, inv). Timers rodam na hora e avançam o relógio (`clock.now`).
+const DG_START = '    // ---- Dungeons (v3.68.0)';
+const DG_END = '    // ---- Raid Mundial (v3.64.0)';
+function loadDungeonModule(cfg, init) {
+    init = init || {};
+    const src = fs.readFileSync(SCRIPT, 'utf8');
+    const a = src.indexOf(DG_START), b = src.indexOf(DG_END);
+    if (a < 0 || b < 0) throw new Error('marcadores do módulo de Dungeons não encontrados no script');
+    const mod = src.slice(a, b);
+    const clock = { now: init.now || Date.UTC(2026, 11, 3, 15, 0, 0) };
+    const store = Object.assign({}, init.store || {});
+    const g = Object.assign({ access: 'public', level: 300, keys: {}, family: {}, runs: 0, activeRunId: null, last: null, party: null }, init.game || {});
+    let familyAt = 1;
+    const state = { logs: [], hooks: [], sent: [], switches: [], withdraws: [], calls: [], store, clock, game: g, env: { tripRunning: false, hold: false, raid: null, inv: false } };
+    state.endRun = (outcome, extra) => {
+        g.last = Object.assign({ runId: g.activeRunId, ended: true, outcome: outcome || 'win', left: false, contribOk: true, dungeonKey: g.sel?.dungeonKey, tab: g.sel?.tab, difficulty: g.sel?.difficulty,
+            chestCount: (outcome || 'win') === 'win' ? 3 : 0, chosen: null, chestUntil: clock.now + 30e3, chests: [{ itemId: 90324, qty: 120 }, { itemId: 90323, qty: 30 }, { itemId: 21288, qty: 1 }] }, extra || {});
+        g.activeRunId = null;
+    };
+    const FakeDate = class extends Date {
+        constructor(...args) { super(...(args.length ? args : [clock.now])); }
+        static now() { return clock.now; }
+    };
+    let apiRef = null;
+    const ctx = {
+        cfg: Object.assign({ dungeonEnabled: true, dungeonKeys: { bronze: true }, dungeonPick: {}, dungeonTab: 'kanto', dungeonFromFamily: true, dungeonReturnHunt: true, dungeonAlertRun: false }, cfg || {}),
+        normalize: (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(),
+        CITY_SLUGS: ['cerulean', 'pewter', 'viridian', 'cassino', 'arena_pvp', 'goldenrod', 'shopping'],
+        huntSlug: init.huntSlug || null,
+        logEvent: (k, d) => state.logs.push([k, d]),
+        postWebhook: (k, p, m) => { state.hooks.push({ kind: k, content: p.content || '', desc: p.embeds?.[0]?.description || '', meta: m }); return Promise.resolve(true); },
+        playerName: () => 'Teste',
+        fmtNum: (n) => Number(n).toLocaleString('pt-BR'),
+        sendGame: (obj) => {
+            state.sent.push(obj);
+            if (obj.type === 'leave-hunt' && apiRef) apiRef.setHunt(null);
+            if (obj.type === 'family-get' && init.familyReply !== false) familyAt = clock.now + 1;
+            return true;
+        },
+        nudgeClientToCity: () => true,
+        switchHunt: (slug, tentativa, origem) => { state.switches.push({ slug, origem }); if (apiRef) apiRef.setHunt(slug); return true; },
+        idleTarget: () => (init.idleSlug ? { slug: init.idleSlug } : null),
+        familyDepotItems: () => Object.entries(g.family).filter(([, q]) => q > 0).map(([id, q]) => ({ itemId: Number(id), quantity: q })),
+        familyDepotAt: () => familyAt,
+        familyItemWithdraw: (itemId, quantity) => {
+            state.withdraws.push({ itemId, quantity });
+            if (init.familyFail) return Promise.resolve({ ok: false, motivo: init.familyFail });
+            g.family[itemId] = (g.family[itemId] || 0) - quantity;
+            g.keys[itemId] = (g.keys[itemId] || 0) + quantity;
+            return Promise.resolve({ ok: true });
+        },
+        gameApi: (url, opts) => {
+            const body = opts?.body ? JSON.parse(opts.body) : null;
+            state.calls.push({ url, method: opts?.method || 'GET', body });
+            return Promise.resolve().then(() => {
+                if (url === '/api/dungeon') return JSON.parse(JSON.stringify({ access: g.access, isAdmin: false, me: { id: 'c1', level: g.level }, keys: g.keys, party: g.party, activeRunId: g.activeRunId, last: g.last, serverNow: clock.now }));
+                if (url === '/api/dungeon/action') {
+                    if (body.action === 'create' || body.action === 'update') { g.sel = { dungeonKey: body.dungeonKey, tab: body.tab, difficulty: body.difficulty, mode: body.mode }; g.party = { mode: body.mode, leaderId: 'c1' }; return { ok: true }; }
+                    if (body.action === 'start') {
+                        if (g.failStart) throw new Error(g.failStart);
+                        const id = { bronze: 21287, silver: 21288, golden: 21289, crystal: 25675 }[g.sel.difficulty];
+                        if (!(g.keys[id] > 0)) throw new Error('sem chave');
+                        g.keys[id]--; g.runs++; g.activeRunId = `run${g.runs}`; g.party = null;
+                        return { ok: true, runId: g.activeRunId };
+                    }
+                    if (body.action === 'chest') { if (g.last && g.last.runId === body.runId) g.last.chosen = body.index; return { ok: true, item: g.last?.chests?.[body.index] }; }
+                }
+                throw new Error('rota desconhecida ' + url);
+            });
+        },
+        holdReason: () => (state.env.hold ? 'esperando na cidade (botão do painel)' : null),
+        holdActive: () => state.env.hold,
+        raidBusyReason: () => state.env.raid,
+        invRunActive: () => state.env.inv,
+        get tripRunning() { return state.env.tripRunning; },
+        localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
+        setTimeout: (fn, ms) => { clock.now += (ms || 0); fn(); return 1; },
+        Date: FakeDate,
+    };
+    const names = Object.keys(ctx).filter(k => k !== 'tripRunning');
+    const factory = new Function(...names, 'env', `const tripRunning_get = () => env.tripRunning;\n` + mod.replace(/typeof tripRunning !== 'undefined' && tripRunning/g, 'tripRunning_get()') + `
+        return {
+            dgTick, dgStep, dgStatus, dgKeysLine, dgLastLine, dgNow, dgStop, dgKeepsItem, dgBusy, dgBusyReason, dgRunActive, dgNextPick, dgLoad, dgOnSetCity,
+            setHunt: (v) => { huntSlug = v; },
+            get huntSlug() { return huntSlug; },
+            get dgCycle() { return dgCycle; },
+            get dgWaitNote() { return dgWaitNote; },
+            get dgRetryAt() { return dgRetryAt; },
+            get dgLast() { return dgLast; },
+        };`);
+    const api = factory(...names.map(k => ctx[k]), state.env);
+    apiRef = api;
+    api.dgLoad();
+    return { api, state, clock, cfg: ctx.cfg };
+}
+
+module.exports = { loadDungeonModule, loadRaidModule, loadSellModule, loadMarketModule, loadProfModule, loadInvasionModule, loadGymModule, loadHoldModule, loadBossModule, loadHumanModule, loadFarmModule, loadGuildModule, loadBreedModule, loadSlotModule, loadEvolveModule, loadDetailsModule, loadGiftModule, loadIdleModule, loadHealModule, loadSupplyModule, loadDepositModule, loadClanModule, loadLevelModule, loadReloadModule, loadDailyModule, loadCatchModule, loadPokeSellModule, loadBallsModule, loadTripModule, team, assert };

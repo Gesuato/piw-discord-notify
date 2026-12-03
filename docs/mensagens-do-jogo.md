@@ -545,6 +545,31 @@ mochila (conta2, 04/11/2026 00:57Z → 02:08Z, 4.734 → 4.754 Cocoon Stone).
   `POST .../exchange`), `pokemaniac_trader` (`GET /api/game/pokemaniac-trader`, `POST .../buy`), `heather` (compra Pokémon; não está
   em nenhuma cidade hoje).
 
+### Dungeons — Fendas Dimensionais (bundle em 03/12/2026, patch de 01/12/2026; formatos das respostas ainda NÃO vistos no log — `dungeon-campos` registra as chaves; feature na v3.68.0)
+
+Janela `dgw-window` (botão Dungeons do menu do topo). **Tudo por REST**, nenhuma mensagem de socket própria (o `dungeon-kill` é um evento
+LOCAL da tela, emitido ao reproduzir a corrida).
+- `GET /api/dungeon` → `{ access ('off'|'admin'|'public'), isAdmin, me{ id, level }, keys{ <itemId>: qtd }, party, activeRunId, last, records[],
+  avgTimes[], xpPreview{ <tab>: { <dificuldade>: … } }, pity{ <dificuldade>: n }, bossLooks, serverNow }`. A janela relê a cada 3 s.
+  `last` = última corrida: `{ runId, ended, outcome ('win'|…; a tela tem textos para win/timeout/wipe), left, contribOk, chestCount, chosen,
+  chestUntil, chests[{ itemId, qty }], refundItem, xp{ trainer?, poke }, spoils, difficulty }`.
+- `POST /api/dungeon/action { action, ... }` (a tela manda em série): `create { dungeonKey, tab, difficulty, mode }` (`mode` solo|duo|trio),
+  `update { mesma seleção }` (líder da equipe), `start` (gasta 1 chave de cada membro), `chest { runId, index }` (3 baús na vitória; sem escolha
+  até `chestUntil` o servidor abre um: "Se não escolher em N s, o servidor abre um por você"), `invite { name }`, `respond { inviteId, accept }`,
+  `role { role }` (tank|damage|support), `ready { ready }`, `kick { charId }`, `leave`. Solo sem equipe = `create` + `start`.
+- `GET /api/dungeon/ping` (a tela, a cada 15 s) → `{ access, invite?, activeRunId, activeEndsAt, serverNow }`: com corrida ativa a tela baixa
+  `GET /api/dungeon/tape?runId=` → `{ header{ map, name, startedAt, durationMs }, events, spoils, serverNow }`, viaja para o mapa `dungeon_*` e
+  reproduz; no fim volta ao mapa de antes (ou vai à `dungeon_recompensa`, "Sala da Recompensa", para o baú). Os mapas `dungeon_*` estão no
+  `pA` da tela, que `pB` trata como cidade: **não há `enter-hunt` de dungeon** — a corrida é resolvida no servidor.
+- Outros: `GET /api/dungeon/ranking?dungeonKey=`, `POST /api/dungeon/forge` (Forja: held T3→T4 2.500 Sapphire + 500 Topaz + 500 Emerald;
+  T4→T5 5.000 + 1.000 + 1.000 + 200 Dimensional Stone).
+- Chaves (`cs`): Bronze 21287, Silver 21288, Golden 21289, Crystal 25675. Baús: Sapphire 90324, Topaz 90323, Emerald 90322, Dimensional Stone
+  90321 (+ Silver/Golden Key). Dungeons (`d3`, `dungeonKey` → categoria): `fogo` Shiny Ponyta, `dz_mightyena`, `dz_hippowdon` (bronze);
+  `dz_drapion`, `dz_excadrill`, `dz_bisharp`, `dz_breloom` (silver); `dz_shiny_sylveon`, `dz_mega_altaria`, `dz_mega_absol`, `dz_mega_excadrill`,
+  `dz_shiny_leafeon` (golden); `dz_natal` (crystal). Toda dungeon existe nas 4 regiões (`tab`): kanto Lv 80+, outland 150+, orre 500+,
+  nightmare 2000+ (`d6` = max(início da faixa, `minLevel`); johto desligada). Bloqueios da tela: "você já está numa corrida", "requer Lv N",
+  "sem <chave>", "crie uma equipe pra Dupla/Trio", "as Dungeons estão fechadas agora".
+
 ## Ideias que esses nomes destravam
 
 - `field-none` / `hunt-cooldown` / `hunt-resume`: detectar hunt parada e religar (auto-reconnect).

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.67.0
+// @version      3.68.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.67.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.68.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -111,6 +111,13 @@
         raidFamilyEnabled: false, // v3.65.0 ...fazer a Raid com Pokémon do depósito da família, uma conta por vez (pega, equipa, devolve)
         raidFamilyPokes: [],    // ...os escolhidos [{ id, name, level, iv, q }] (o líder da conta continua líder; cabem 5, menos o inicial)
         raidQueuePos: 1,        // ...posição desta conta na fila (1 = pega primeiro quando os Pokémon voltam ao depósito)
+        dungeonEnabled: false,  // v3.68.0 Dungeons: corridas Solo seguidas enquanto houver chave dos tipos marcados, depois volta para a hunt
+        dungeonKeys: { bronze: true, silver: false, golden: false, crystal: false },   // ...quais chaves gastar (ordem: Crystal → Golden → Silver → Bronze)
+        dungeonPick: { bronze: 'fogo', silver: 'dz_drapion', golden: 'dz_shiny_sylveon', crystal: 'dz_natal' },   // ...dungeon de cada categoria
+        dungeonTab: 'kanto',    // ...região: kanto | outland | orre | nightmare | auto (a mais alta que o nível do treinador abre)
+        dungeonFromFamily: true, // ...sem chave na mochila: tira as dos tipos marcados do depósito da família
+        dungeonReturnHunt: true, // ...acabaram as chaves: cura na Joy e volta para a hunt de onde saiu
+        dungeonAlertRun: false, // ...avisar no canal de Alertas a cada corrida (o fim do ciclo avisa sempre)
         bossResumeEnabled: true, // v3.43.0 Auto Boss do jogo: retomar quando parar sem terminar (erro, saiu da arena, reconexão)
         bossResumeOnLoss: false, // ...também depois de derrota (cura na Joy antes; cada derrota perde 1 token)
         bossAlerts: true,       // ...avisar no canal de Alertas (retomada, desistência, fim)
@@ -1652,6 +1659,7 @@
         if (typeof marketKeepsItem === 'function' && marketKeepsItem(id)) return 'pedido do Mercado Global';   // v3.53.0
         if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) return 'token do Auto Boss';      // v3.43.1
         if (typeof invKeepsItem === 'function' && invKeepsItem(id)) return 'Rocket Plans (invasão)';    // v3.50.0
+        if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) return 'chave de Dungeon';           // v3.68.0
         return null;
     }
     // Trava fixa: por id ou pelo nome (catálogo ou linha da mochila). Nunca configurável.
@@ -1702,7 +1710,7 @@
         try { m = JSON.parse(data); } catch { return; }
         if (m?.type === 'enter-hunt') setHunt(m.slug);
         else if (m?.type === 'leave-hunt') { healOnLeave(); setHunt(null); }
-        else if (m?.type === 'set-city') { tripOnSetCity(); bossOnSetCity(); healOnSetCity(); pokesOnSetCity(); holdOnSetCity(); invOnSetCity(); raidOnSetCity(); armResume(RESUME_AFTER_CITY_MS); } // SPA na cidade: viagem chegou / hora de voltar pra hunt
+        else if (m?.type === 'set-city') { tripOnSetCity(); bossOnSetCity(); healOnSetCity(); pokesOnSetCity(); holdOnSetCity(); invOnSetCity(); raidOnSetCity(); dgOnSetCity(); armResume(RESUME_AFTER_CITY_MS); } // SPA na cidade: viagem chegou / hora de voltar pra hunt
         else if (m?.type === 'auto-boss-start' || m?.type === 'auto-boss-stop') bossOnOutgoing(m);   // v3.43.0: intenção do Auto Boss (pela tela ou pela retomada)
         // v3.29.2: todo `family-action` enviado (pela tela OU pelo script) entra no log com os campos, para confirmar o formato da
         // retirada (`dir:'withdraw'`) que o breeding usa — a janela "Família" do jogo passa por aqui também.
@@ -6636,6 +6644,7 @@
         if (typeof marketKeepsItem === 'function' && marketKeepsItem(id) && !(typeof marketFamilyOn === 'function' && marketFamilyOn())) return 'pedido do Mercado Global';   // v3.53.0 (v3.59.0: com marketToFamily vai para a família)
         if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) return 'token do Auto Boss';
         if (typeof invKeepsItem === 'function' && invKeepsItem(id)) return 'Rocket Plans (o jogo não deixa guardar)';   // v3.50.0
+        if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) return 'chave de Dungeon (o auto dungeon usa)';   // v3.68.0
         return null;
     }
     // Motivo para um Pokémon NÃO ir para a família, ou null se vai.
@@ -6722,6 +6731,7 @@
                     if (typeof marketKeepsItem === 'function' && marketKeepsItem(id) && !(typeof marketFamilyOn === 'function' && marketFamilyOn())) continue;   // v3.53.0: item comprado no Mercado Global fica (v3.59.0: com marketToFamily vai para a família)
                     if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) continue;   // v3.43.1: token do Auto Boss pendente
                     if (typeof invKeepsItem === 'function' && invKeepsItem(id)) continue;     // v3.50.0: Rocket Plans (não vendem nem vão para a família)
+                    if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) continue;       // v3.68.0: chave de Dungeon (o auto dungeon tira da família)
                     const qty = Math.floor(Number(inv.quantity) || 0) - e.keep;
                     if (qty <= 0) continue;
                     if (!familiaNaConta()) break;
@@ -7499,6 +7509,489 @@
         }
     }
 
+    // ---- Dungeons (v3.68.0): corridas solo seguidas enquanto houver chave, chaves da família e volta para a hunt ----
+    // Patch do jogo de 01/12/2026 ("Dungeons — Fendas Dimensionais") + bundle de 03/12/2026 (janela `dgw-window`, constantes `d3`/`d4`/`cs`).
+    // Protocolo em docs/mensagens-do-jogo.md → "Dungeons". Formatos das RESPOSTAS ainda NÃO vistos no log: `dungeon-campos` registra as chaves.
+    //   - Tudo por REST. `GET /api/dungeon` → { access ('off'|'admin'|'public'), isAdmin, me{ id, level }, keys{ <itemId>: qtd }, party,
+    //     activeRunId, last{ runId, ended, outcome ('win'|...), left, contribOk, chestCount, chosen, chestUntil, chests[{ itemId, qty }],
+    //     refundItem, xp, spoils }, records, avgTimes, xpPreview, pity, serverNow }. A tela relê a cada 3 s com a janela aberta.
+    //   - `POST /api/dungeon/action { action, ... }`: Jogar solo = `create { dungeonKey, tab, difficulty, mode:'solo' }` + `start` (com equipe
+    //     já criada a tela manda só `start`; `update` muda a seleção). Baú: `chest { runId, index }` (3 baús na vitória; sem escolha até
+    //     `chestUntil` o servidor abre um sozinho). Equipe (Dupla/Trio): invite/respond/role/ready/kick/leave — o script NÃO usa.
+    //   - A corrida é resolvida no SERVIDOR; a tela só baixa a "fita" (`/api/dungeon/tape?runId`) pelo `/api/dungeon/ping` (15 s), viaja para o
+    //     mapa `dungeon_*` (o jogo o trata como cidade: nada de enter-hunt), reproduz e volta para o mapa de antes. Por isso o ciclo roda da
+    //     cidade: sai da hunt uma vez, faz as corridas seguidas e só volta quando as chaves acabam.
+    //   - Chaves (1 por membro): Bronze 21287, Silver 21288, Golden 21289, Crystal 25675 (Natal). Silver cai nos baús das Bronze, Golden nos
+    //     das Silver. Regiões (`tab`): Kanto Lv 80+, Outland 150+, Orre 500+, Nightmare 2000+ (nível do TREINADOR, `me.level`); toda dungeon
+    //     existe em todas as regiões.
+    // Pedido do usuário em 03/12/2026: "não tem um auto dungeon; pegar as chaves no estoque da família caso não tenha e voltar pra hunt caso
+    // não tenha mais chaves; escolher quais chaves rodar (só bronze, ou todas na ordem sugerida)". Ordem de gasto: Crystal → Golden →
+    // Silver → Bronze (as melhores primeiro; os baús vão gerando as de cima). Enquanto o ciclo vale (`dgBusy()`, via `invBusy()`), viagem,
+    // parada na cidade, recarga, rotas, troca de líder e cura esperam. Invasão Rocket e Raid passam na frente ENTRE corridas.
+
+    const DG_URL = '/api/dungeon';
+    const DG_ACTION_URL = '/api/dungeon/action';
+    const DG_KEY_ITEM = { bronze: 21287, silver: 21288, golden: 21289, crystal: 25675 };   // `cs` do bundle
+    const DG_CATS = ['crystal', 'golden', 'silver', 'bronze'];                             // ordem de gasto
+    const DG_CAT_LABEL = { bronze: 'Bronze', silver: 'Silver', golden: 'Golden', crystal: 'Crystal' };
+    const DG_LIST = {   // `d3` do bundle: [dungeonKey, nome]
+        bronze: [['fogo', 'Shiny Ponyta'], ['dz_mightyena', 'Mightyena'], ['dz_hippowdon', 'Hippowdon']],
+        silver: [['dz_drapion', 'Drapion'], ['dz_excadrill', 'Excadrill'], ['dz_bisharp', 'Bisharp'], ['dz_breloom', 'Breloom']],
+        golden: [['dz_shiny_sylveon', 'Shiny Sylveon'], ['dz_mega_altaria', 'Mega Altaria'], ['dz_mega_absol', 'Mega Absol'], ['dz_mega_excadrill', 'Mega Excadrill'], ['dz_shiny_leafeon', 'Shiny Leafeon']],
+        crystal: [['dz_natal', 'Merry Christmas']],
+    };
+    const DG_DEFAULT_PICK = { bronze: 'fogo', silver: 'dz_drapion', golden: 'dz_shiny_sylveon', crystal: 'dz_natal' };
+    const DG_TABS = [{ key: 'kanto', label: 'Kanto', min: 80 }, { key: 'outland', label: 'Outland', min: 150 }, { key: 'orre', label: 'Orre', min: 500 }, { key: 'nightmare', label: 'Nightmare World', min: 2000 }];
+    const DG_ITEM_NAMES = { 90324: 'Sapphire', 90323: 'Topaz', 90322: 'Emerald', 90321: 'Dimensional Stone', 21287: 'Bronze Dimensional Key', 21288: 'Silver Dimensional Key', 21289: 'Golden Dimensional Key', 25675: 'Crystal Dimensional Key' };
+    const DG_OUTCOME_LABEL = { win: 'vitória', timeout: 'tempo esgotado', wipe: 'derrota' };
+    const DG_TICK_MS = 20 * 1000;
+    const DG_IDLE_READ_MS = 5 * 60 * 1000;          // fora do ciclo: relê o estado a cada 5 min (chaves chegam das missões diárias)
+    const DG_FAMILY_RECHECK_MS = 30 * 60 * 1000;    // fora do ciclo, sem chave na mochila: confere a família a cada 30 min
+    const DG_FAMILY_FRESH_MS = 60 * 1000;
+    const DG_FAMILY_WAIT_MS = 8000;
+    const DG_CITY_WAIT_MS = 10 * 1000;              // a tela não viajou depois do teleporte sintético: `set-city` nós mesmos
+    const DG_LEAVE_WAIT_MS = 1500;
+    const DG_HEAL_WAIT_MS = 2500;
+    const DG_HEALED_FRESH_MS = 15 * 1000;
+    const DG_AFTER_MOVE_MS = 1500;
+    const DG_ERR_RETRY_MS = 2 * 60 * 1000;
+    const DG_MAX_FAILS = 3;                         // 3 recusas seguidas: encerra o ciclo e espera DG_GIVEUP_MS
+    const DG_GIVEUP_MS = 30 * 60 * 1000;
+    const DG_KEY = 'pgDiscordNotifyDungeon';
+    const DG_CYCLE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+    let dgState = null;          // último GET /api/dungeon
+    let dgReadAt = 0;
+    let dgReadErr = null;
+    let dgCycle = null;          // { from, at, origem, started, runs, wins, cats{}, chests{} } — sobrevive à recarga (DG_KEY)
+    let dgWorking = false;       // tique rodando (reentrância)
+    let dgFlow = false;          // saindo da hunt / buscando chaves / iniciando
+    let dgPhase = null;
+    let dgFails = 0;
+    let dgRetryAt = 0;
+    let dgWantNow = false;       // havia chave usável, mas algo bloqueou: relê no próximo tique
+    let dgFamilyCheckedAt = 0;
+    let dgSeenRun = null;        // runId da última corrida já contada
+    let dgChestTried = {};
+    let dgLast = null;           // última corrida normalizada (painel)
+    let dgWaitNote = null;
+    let dgWaitLoggedAt = 0;
+    let dgCityWaiter = null;
+    let dgFieldsLogged = {};
+    let dgStopped = false;       // botão "Parar": não começa corrida nova até "Jogar agora"
+    let dgHealedAt = 0;
+    let onDungeonChange = null;  // painel (aba Dungeon)
+
+    function dgOn(d) { return Boolean((d || cfg).dungeonEnabled); }
+    function dgCatsOn(d) { const k = (d || cfg).dungeonKeys || {}; return DG_CATS.filter(c => Boolean(k[c])); }
+    function dgPick(d, cat) { const p = ((d || cfg).dungeonPick || {})[cat]; return (DG_LIST[cat] || []).some(x => x[0] === p) ? p : DG_DEFAULT_PICK[cat]; }
+    function dgName(key) { for (const c of DG_CATS) { const x = DG_LIST[c].find(e => e[0] === key); if (x) return x[1]; } return key || '?'; }
+    function dgItemName(id) { return DG_ITEM_NAMES[Number(id)] || `item ${id}`; }
+    function dgNotify() { if (onDungeonChange) { try { onDungeonChange(); } catch { /* painel fechado */ } } }
+    function dgSleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+    function dgLevel(s) { return Number((s || dgState)?.me?.level) || 0; }
+    // Região escolhida ('auto' = a mais alta que o nível do treinador abre).
+    function dgTabFor(d, level) {
+        const want = String((d || cfg).dungeonTab || 'kanto');
+        if (want !== 'auto') return DG_TABS.find(t => t.key === want) || DG_TABS[0];
+        if (!level) return DG_TABS[0];
+        let best = DG_TABS[0];
+        for (const t of DG_TABS) if (level >= t.min) best = t;
+        return best;
+    }
+    function dgBagQty(cat, s) {
+        const k = (s || dgState)?.keys;
+        if (!k || typeof k !== 'object') return 0;
+        return Math.max(0, Number(k[DG_KEY_ITEM[cat]] ?? k[String(DG_KEY_ITEM[cat])]) || 0);
+    }
+    function dgFamilyQty(cat) {
+        const items = typeof familyDepotItems === 'function' ? familyDepotItems() : [];
+        const it = items.find(i => Number(i?.itemId ?? i?.id) === DG_KEY_ITEM[cat]);
+        return Math.max(0, Number(it?.quantity) || 0);
+    }
+    // Chaves de Dungeon ficam fora da venda e do guardar na cidade enquanto o módulo está ligado.
+    function dgKeepsItem(id) { return dgOn() && Object.values(DG_KEY_ITEM).includes(Number(id)); }
+    // Corrida rodando AGORA (leitura recente; com o módulo desligado o estado envelhece e não segura ninguém).
+    function dgRunActive() { return (Boolean(dgState?.activeRunId) && Date.now() - dgReadAt < 3 * DG_TICK_MS) || dgPhase === 'iniciando'; }
+    function dgBusy() { return Boolean(dgCycle) || dgFlow; }
+    function dgBusyReason() {
+        if (!dgBusy()) return null;
+        if (dgState?.activeRunId) return 'Dungeon: corrida em andamento';
+        return `Dungeon: ${dgPhase || 'entre corridas'}`;
+    }
+    function dgIsHunt(slug) {
+        const h = normalize(slug || '');
+        return Boolean(h) && !CITY_SLUGS.includes(h) && !h.startsWith('dungeon_')
+            && !(typeof bossIsArena === 'function' && bossIsArena(h))
+            && !(typeof invIsRaid === 'function' && invIsRaid(h))
+            && !(typeof raidIsSlug === 'function' && raidIsSlug(h));
+    }
+    // Hunt para onde voltar: a hunt atual ou o destino da parada na cidade (clã > rota > última hunt > hunt padrão).
+    function dgFromSlug() {
+        if (dgIsHunt(huntSlug)) return normalize(huntSlug);
+        const t = typeof idleTarget === 'function' ? idleTarget() : null;
+        return t?.slug || null;
+    }
+    // O que impede começar agora (null = pode). A Invasão e a Raid passam na frente.
+    function dgBlockedReason() {
+        if (typeof holdReason === 'function' && holdReason()) return holdReason();
+        if (typeof humanPending === 'function' && humanPending()) return 'verificação humana pendente';
+        if (typeof bossBusyReason === 'function' && bossBusyReason()) return bossBusyReason();
+        if (typeof invRunActive === 'function' && invRunActive()) return 'Invasão Rocket em andamento';
+        if (typeof raidBusyReason === 'function' && raidBusyReason()) return raidBusyReason();
+        if (typeof tripRunning !== 'undefined' && tripRunning) return 'viagem à cidade em andamento';
+        if (typeof healBusy === 'function' && healBusy()) return 'cura na Nurse Joy em andamento';
+        if (typeof idleRunning !== 'undefined' && idleRunning) return 'volta da cidade parada em andamento';
+        if (typeof huntSwitch !== 'undefined' && huntSwitch) return `troca para ${huntSwitch.slug} em andamento`;
+        if (typeof swapPending !== 'undefined' && swapPending) return 'troca de líder em andamento';
+        if (typeof sellRunning !== 'undefined' && sellRunning) return 'venda em andamento';
+        if (typeof resumeHunt !== 'undefined' && resumeHunt) return 'volta da recarga pendente';
+        if (typeof dailyAutoBusy !== 'undefined' && dailyAutoBusy) return 'Daily Kill sozinha decidindo';
+        if (typeof awaitingDetails !== 'undefined' && awaitingDetails.length) return 'captura aguardando detalhes';
+        return null;
+    }
+    function dgSetWait(motivo) {
+        if (motivo !== dgWaitNote) { dgWaitNote = motivo; dgNotify(); }
+        if (!motivo || Date.now() - dgWaitLoggedAt < 5 * 60 * 1000) return;
+        dgWaitLoggedAt = Date.now();
+        logEvent('dungeon-espera', { motivo, ciclo: Boolean(dgCycle) });
+    }
+    function dgLogFields(tipo, r) {
+        if (dgFieldsLogged[tipo] || !r || typeof r !== 'object') return;
+        dgFieldsLogged[tipo] = true;
+        const sub = {};
+        for (const k of ['me', 'keys', 'last', 'party', 'state']) if (r[k] && typeof r[k] === 'object') sub[k] = Array.isArray(r[k]) ? r[k].length : Object.keys(r[k]);
+        logEvent('dungeon-campos', { tipo, chaves: Object.keys(r), sub, keys: r.keys ?? null, access: r.access ?? null, last: tipo === 'estado' ? null : r.last ?? null });
+    }
+    function dgSave() {
+        try { localStorage.setItem(DG_KEY, JSON.stringify({ cycle: dgCycle, seen: dgSeenRun, savedAt: Date.now() })); } catch { /* sem espaço: vale só nesta carga */ }
+    }
+    // Carga nova: o ciclo da carga anterior (para voltar para a hunt certa) e a última corrida contada voltam.
+    function dgLoad() {
+        let rec = null;
+        try { rec = JSON.parse(localStorage.getItem(DG_KEY) || 'null'); } catch { rec = null; }
+        if (!rec || typeof rec !== 'object') return;
+        if (rec.seen) dgSeenRun = String(rec.seen);
+        const c = rec.cycle;
+        if (c && typeof c === 'object' && Date.now() - (Number(c.at) || 0) < DG_CYCLE_MAX_AGE_MS) {
+            dgCycle = { from: c.from ? String(c.from) : null, at: Number(c.at) || Date.now(), origem: 'lembrado', started: Number(c.started) || 0, runs: Number(c.runs) || 0, wins: Number(c.wins) || 0, cats: c.cats && typeof c.cats === 'object' ? c.cats : {}, chests: c.chests && typeof c.chests === 'object' ? c.chests : {} };
+            logEvent('dungeon-ciclo', { fase: 'lembrado', from: dgCycle.from, corridas: dgCycle.runs });
+        }
+    }
+    function dgOnSetCity() { if (dgCityWaiter) dgCityWaiter(true); }
+    function dgWaitCity(ms) {
+        return new Promise(resolve => {
+            let done = false;
+            const fim = (ok) => { if (!done) { done = true; if (dgCityWaiter === fim) dgCityWaiter = null; resolve(ok); } };
+            dgCityWaiter = fim;
+            setTimeout(() => fim(false), ms);
+        });
+    }
+    async function dgRead(motivo) {
+        try {
+            const r = await gameApi(DG_URL);
+            dgReadAt = Date.now(); dgReadErr = null;
+            dgLogFields('estado', r);
+            dgState = r && typeof r === 'object' ? r : null;
+            dgNotify();
+            return dgState;
+        } catch (err) {
+            dgReadAt = Date.now(); dgReadErr = String(err?.message || err);
+            logEvent('dungeon-erro', { fase: 'leitura', erro: dgReadErr, motivo });
+            dgNotify();
+            return null;
+        }
+    }
+    function dgAction(body) { return gameApi(DG_ACTION_URL, { method: 'POST', body: JSON.stringify(body) }); }
+    // Próxima corrida possível com as chaves da MOCHILA: { cat, key, tab } ou { motivo }.
+    function dgNextPick(s, d) {
+        d = d || cfg;
+        const cats = dgCatsOn(d);
+        if (!cats.length) return { motivo: 'nenhuma chave marcada no painel' };
+        const level = dgLevel(s);
+        const tab = dgTabFor(d, level);
+        if (level && level < tab.min) return { motivo: `nível ${level} abaixo do mínimo de ${tab.label} (${tab.min})` };
+        for (const cat of cats) if (dgBagQty(cat, s) > 0) return { cat, key: dgPick(d, cat), tab: tab.key };
+        return { motivo: `sem chave ${cats.map(c => DG_CAT_LABEL[c]).join('/')} na mochila` };
+    }
+    function dgChestPending(last, s) {
+        if (!last || !last.ended || last.outcome !== 'win' || last.left || last.contribOk === false) return false;
+        if (Number(last.chestCount) !== 3 || last.chosen != null) return false;
+        const agora = Number(s?.serverNow) || Date.now();
+        return !last.chestUntil || agora < Number(last.chestUntil);
+    }
+    function dgEnsureCycle(origem) {
+        if (dgCycle) return dgCycle;
+        dgCycle = { from: dgFromSlug(), at: Date.now(), origem, started: 0, runs: 0, wins: 0, cats: {}, chests: {} };
+        dgSave();
+        logEvent('dungeon-ciclo', { fase: 'inicio', origem, from: dgCycle.from, hunt: huntSlug || null });
+        return dgCycle;
+    }
+    // Garante a conta fora da hunt (a família não deixa retirar durante a hunt; a corrida roda da cidade).
+    async function dgEnsureCity() {
+        const h = normalize(huntSlug || '');
+        if (!dgIsHunt(h)) return;
+        dgPhase = 'saindo da hunt'; dgNotify();
+        sendGame({ type: 'leave-hunt' });
+        const tela = typeof nudgeClientToCity === 'function' ? Boolean(nudgeClientToCity()) : false;
+        const chegou = await dgWaitCity(DG_CITY_WAIT_MS);
+        if (!chegou) sendGame({ type: 'set-city', slug: 'cerulean' });
+        logEvent('dungeon-cidade', { hunt: h, pelaTela: chegou, tela });
+        await dgSleep(DG_LEAVE_WAIT_MS);
+    }
+    // Chaves dos tipos marcados no depósito da família: [{ cat, qty }] (pede `family-get` se o último frame é velho).
+    async function dgFamilyKeys() {
+        if (typeof familyDepotItems !== 'function') return [];
+        if (typeof familyDepotAt === 'function' && Date.now() - familyDepotAt() > DG_FAMILY_FRESH_MS) {
+            const t0 = familyDepotAt();
+            if (sendGame({ type: 'family-get' })) {
+                const ini = Date.now();
+                while (familyDepotAt() === t0 && Date.now() - ini < DG_FAMILY_WAIT_MS) await dgSleep(250);
+                if (familyDepotAt() === t0) logEvent('dungeon-chaves-familia', { fase: 'leitura', ok: false, motivo: 'a família não respondeu' });
+            }
+        }
+        dgFamilyCheckedAt = Date.now();
+        return dgCatsOn().map(cat => ({ cat, qty: dgFamilyQty(cat) })).filter(x => x.qty > 0);
+    }
+    async function dgFetchFromFamily(lista) {
+        dgEnsureCycle('família');
+        dgFlow = true;
+        let trouxe = 0;
+        try {
+            await dgEnsureCity();
+            dgPhase = 'buscando chaves na família'; dgNotify();
+            for (const x of lista) {
+                const r = typeof familyItemWithdraw === 'function' ? await familyItemWithdraw(DG_KEY_ITEM[x.cat], x.qty, dgItemName(DG_KEY_ITEM[x.cat])) : { ok: false, motivo: 'módulo da família indisponível' };
+                logEvent('dungeon-chaves-familia', { chave: x.cat, qtd: x.qty, ok: Boolean(r?.ok), motivo: r?.motivo || null });
+                if (r?.ok) trouxe += x.qty;
+                await dgSleep(DG_AFTER_MOVE_MS);
+            }
+        } finally { dgFlow = false; dgPhase = null; }
+        if (!trouxe) {
+            dgFails++; dgRetryAt = Date.now() + DG_ERR_RETRY_MS;
+            if (dgFails >= DG_MAX_FAILS) await dgGiveUp('não consegui tirar as chaves da família');
+            return;
+        }
+        dgFails = 0;
+        const s = await dgRead('chaves da família');
+        const p = s ? dgNextPick(s) : null;
+        if (p?.cat && !dgBlockedReason()) await dgStartFlow(p);
+        else dgWantNow = true;
+    }
+    async function dgStartFlow(pick) {
+        dgEnsureCycle('tique');
+        dgFlow = true; dgPhase = 'iniciando'; dgNotify();
+        const sel = { dungeonKey: pick.key, tab: pick.tab, difficulty: pick.cat, mode: 'solo' };
+        try {
+            await dgEnsureCity();
+            dgPhase = 'iniciando';
+            if (Date.now() - dgHealedAt > DG_HEALED_FRESH_MS) {   // grátis; líder em hp 0 = a tela não viaja para a fita
+                sendGame({ type: 'joy-heal' });
+                dgHealedAt = Date.now();
+                await dgSleep(DG_HEAL_WAIT_MS);
+            }
+            const passos = dgState?.party ? [Object.assign({ action: 'update' }, sel), { action: 'start' }] : [Object.assign({ action: 'create' }, sel), { action: 'start' }];
+            let resp = null;
+            for (const p of passos) resp = await dgAction(p);
+            dgLogFields('start', resp);
+            dgFails = 0; dgRetryAt = 0;
+            const c = dgCycle;
+            if (c) { c.started++; c.cats[pick.cat] = (c.cats[pick.cat] || 0) + 1; dgSave(); }
+            logEvent('dungeon-inicio', { dungeon: pick.key, nome: dgName(pick.key), regiao: pick.tab, chave: pick.cat, chavesAntes: dgBagQty(pick.cat), runId: resp?.runId ?? resp?.activeRunId ?? null, corrida: c?.started || null });
+        } catch (err) {
+            const erro = String(err?.message || err);
+            dgFails++; dgRetryAt = Date.now() + DG_ERR_RETRY_MS;
+            logEvent('dungeon-erro', { fase: 'inicio', erro, dungeon: pick.key, regiao: pick.tab, chave: pick.cat, falhas: dgFails });
+            if (dgFails >= DG_MAX_FAILS) { dgFlow = false; dgPhase = null; await dgGiveUp(`o jogo recusou ${dgFails}x (${erro})`); return; }
+        } finally { dgFlow = false; if (dgPhase === 'iniciando') dgPhase = null; }
+        await dgRead('depois do start');
+    }
+    async function dgPickChest(last) {
+        dgChestTried[last.runId] = true;
+        try {
+            const r = await dgAction({ action: 'chest', runId: last.runId, index: 0 });
+            dgLogFields('bau', r);
+            logEvent('dungeon-bau', { runId: last.runId, ok: true });
+        } catch (err) { logEvent('dungeon-bau', { runId: last.runId, ok: false, erro: String(err?.message || err) }); }
+    }
+    // Corrida terminada (vista no `last`): conta no ciclo e avisa (opcional).
+    function dgOnRunEnd(last) {
+        dgSeenRun = String(last.runId);
+        const chest = Array.isArray(last.chests) && last.chosen != null ? last.chests[Number(last.chosen)] : null;
+        const res = {
+            runId: dgSeenRun, at: Date.now(), outcome: last.outcome ? String(last.outcome) : null, left: Boolean(last.left), contribOk: last.contribOk !== false,
+            dungeonKey: last.dungeonKey ? String(last.dungeonKey) : null, tab: last.tab ? String(last.tab) : null, difficulty: last.difficulty ? String(last.difficulty) : null,
+            durationMs: Number(last.durationMs) || 0, chest: chest ? { id: Number(chest.itemId), qty: Number(chest.qty) || 0 } : null, refund: last.refundItem ? Number(last.refundItem) : null,
+        };
+        dgLast = res;
+        const c = dgCycle;
+        const nossa = Boolean(c) && c.started > c.runs;   // só conta o que o ciclo começou (o `last` velho da carga não)
+        if (nossa) {
+            c.runs++;
+            if (res.outcome === 'win') c.wins++;
+            if (res.chest && res.chest.qty) { const n = dgItemName(res.chest.id); c.chests[n] = (c.chests[n] || 0) + res.chest.qty; }
+        }
+        dgSave();
+        logEvent('dungeon-fim', { resultado: res.outcome, dungeon: res.dungeonKey, regiao: res.tab, chave: res.difficulty, saiu: res.left, contribuicao: res.contribOk, bau: res.chest ? `${res.chest.qty}x ${dgItemName(res.chest.id)}` : null, devolvida: res.refund, contada: nossa, campos: Object.keys(last) });
+        if (nossa && cfg.dungeonAlertRun) dgAlertRun(res);
+    }
+    function dgFmtDur(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+    function dgAlertRun(r) {
+        const who = playerName();
+        const ok = r.outcome === 'win';
+        const onde = [r.dungeonKey ? `${dgName(r.dungeonKey)} Dungeon` : 'Dungeon', [r.tab ? (DG_TABS.find(t => t.key === r.tab)?.label || r.tab) : '', r.difficulty ? DG_CAT_LABEL[r.difficulty] || r.difficulty : ''].filter(Boolean).join(', ')].filter(Boolean);
+        postWebhook('alert', {
+            content: `🏰 ${who ? `**${who}**` : 'Sua conta'}: ${DG_OUTCOME_LABEL[r.outcome] || r.outcome || 'fim'} na ${onde[0]}${onde[1] ? ` (${onde[1]})` : ''}${r.durationMs ? ` em ${dgFmtDur(r.durationMs)}` : ''}${r.chest ? ` — baú: ${fmtNum(r.chest.qty)}× ${dgItemName(r.chest.id)}` : ''}${r.refund ? ` — chave devolvida (${dgItemName(r.refund)})` : ''}`,
+            username: 'Poke Idle World',
+        }, { evento: 'dungeon-fim', resultado: r.outcome, ok });
+    }
+    // Fim do ciclo: cura e volta para a hunt de onde saiu (com "Voltar para a hunt"), avisa.
+    async function dgFinish(motivo, avisar) {
+        const c = dgCycle;
+        if (!c) return;
+        dgCycle = null; dgWantNow = false; dgSave();
+        logEvent('dungeon-ciclo', { fase: 'fim', motivo, corridas: c.runs, vitorias: c.wins, chaves: c.cats, baus: c.chests, from: c.from });
+        let para = null, enviado = null, porque = null;
+        if (cfg.dungeonReturnHunt === false) porque = 'volta desligada no painel';
+        else if (typeof holdActive === 'function' && holdActive()) porque = 'espera na cidade ligada';
+        else {
+            para = c.from || dgFromSlug();
+            if (!para) porque = 'sem hunt de volta (a parada na cidade decide)';
+            else if (dgIsHunt(huntSlug) && normalize(huntSlug) === para) porque = 'já está na hunt';
+            else {
+                sendGame({ type: 'joy-heal' });
+                await dgSleep(DG_HEAL_WAIT_MS);
+                enviado = switchHunt(para, 1, 'dungeon-volta');
+            }
+        }
+        logEvent('dungeon-volta', { para, enviado, motivo, porque });
+        dgNotify();
+        if (!avisar || c.started === 0) return;
+        const who = playerName();
+        const baus = Object.entries(c.chests).map(([n, q]) => `${fmtNum(q)}× ${n}`).join(', ');
+        const chaves = Object.entries(c.cats).map(([k, q]) => `${q} ${DG_CAT_LABEL[k] || k}`).join(', ');
+        postWebhook('alert', {
+            content: `🏰 ${who ? `**${who}**` : 'Sua conta'}: Dungeons — ${motivo}. ${c.runs} ${c.runs === 1 ? 'corrida' : 'corridas'}, ${c.wins} ${c.wins === 1 ? 'vitória' : 'vitórias'}${para && enviado ? `; voltando para ${para}` : ''}`,
+            username: 'Poke Idle World',
+            embeds: [{ title: 'Dungeons: fim do ciclo', color: c.wins ? 0x57f287 : 0xfaa61a, description: (who ? `Conta: ${who}\n` : '') + `Motivo: ${motivo}\nChaves usadas: ${chaves || '—'}\nBaús: ${baus || '—'}${para ? `\nVolta: ${enviado ? para : `não enviada (${porque || 'falhou'})`}` : porque ? `\nVolta: ${porque}` : ''}` }],
+        }, { evento: 'dungeon-ciclo-fim', motivo, corridas: c.runs });
+    }
+    async function dgGiveUp(motivo) {
+        dgFails = 0; dgRetryAt = Date.now() + DG_GIVEUP_MS;
+        logEvent('dungeon-desisti', { motivo, tentaEm: '30 min' });
+        const correu = Boolean(dgCycle && dgCycle.started > 0);   // o fim do ciclo só avisa com corrida feita
+        if (dgCycle) await dgFinish(`${motivo}; tento de novo em 30 min`, true);
+        if (!correu) postWebhook('alert', { content: `⚠️ ${playerName() ? `**${playerName()}**` : 'Sua conta'}: Dungeons — ${motivo}. Tento de novo em 30 min.`, username: 'Poke Idle World' }, { evento: 'dungeon-desisti' });
+    }
+
+    // Tique (20 s).
+    async function dgTick() {
+        if (dgWorking) return;
+        dgWorking = true;
+        try { await dgStep(); }
+        catch (err) { logEvent('dungeon-erro', { fase: 'tique', erro: String(err?.message || err) }); }
+        finally { dgWorking = false; dgNotify(); }
+    }
+    async function dgStep() {
+        const now = Date.now();
+        const on = dgOn() && !dgStopped;
+        if (!on && !dgCycle) { dgSetWait(null); return; }
+        if (now < dgRetryAt && !dgState?.activeRunId) return;
+        if (!dgCycle && !dgWantNow && dgState && !dgState.activeRunId && now - dgReadAt < DG_IDLE_READ_MS) return;
+        let s = await dgRead('tique');
+        if (!s) return;
+        let last = s.last && typeof s.last === 'object' ? s.last : null;
+        // 1. baú da última vitória: escolhe na hora (sem escolha o servidor abre um depois de `chestUntil`)
+        if (last && dgChestPending(last, s) && !dgChestTried[last.runId]) {
+            await dgPickChest(last);
+            s = (await dgRead('baú')) || s;
+            last = s.last && typeof s.last === 'object' ? s.last : last;
+        }
+        // 2. corrida nova terminada
+        if (last && last.ended && last.runId && String(last.runId) !== dgSeenRun) dgOnRunEnd(last);
+        // 3. corrida rodando: espera (feita na mão pela tela também é acompanhada)
+        if (s.activeRunId) {
+            if (on && !dgCycle) { dgEnsureCycle('tela'); dgCycle.started = 1; dgSave(); }
+            dgPhase = 'corrida em andamento'; dgSetWait(null);
+            return;
+        }
+        if (dgPhase === 'corrida em andamento') dgPhase = null;
+        if (!on) { await dgFinish(dgStopped ? 'parado no painel' : 'módulo desligado', false); return; }
+        if (s.access && s.access !== 'public' && !(s.access === 'admin' && s.isAdmin)) {
+            dgSetWait('as Dungeons estão fechadas agora');
+            if (dgCycle) await dgFinish('as Dungeons fecharam', true);
+            return;
+        }
+        if (s.party && s.party.mode && s.party.mode !== 'solo') { dgSetWait('há uma equipe de Dupla/Trio aberta na janela de Dungeons (o script só joga Solo)'); return; }
+        const bloqueio = dgBlockedReason();
+        const pick = dgNextPick(s);
+        if (pick.cat) {
+            if (bloqueio) { dgWantNow = true; dgSetWait(bloqueio); return; }
+            dgWantNow = false; dgSetWait(null);
+            await dgStartFlow(pick);
+            return;
+        }
+        // sem chave usável na mochila: a família
+        const nivelBaixo = /abaixo do mínimo/.test(pick.motivo || '') || !dgCatsOn().length;
+        if (!nivelBaixo && cfg.dungeonFromFamily !== false && (dgCycle || dgWantNow || now - dgFamilyCheckedAt >= DG_FAMILY_RECHECK_MS)) {
+            const fam = await dgFamilyKeys();
+            if (fam.length) {
+                const b2 = dgBlockedReason();
+                if (b2) { dgWantNow = true; dgSetWait(b2); return; }
+                dgWantNow = false; dgSetWait(null);
+                logEvent('dungeon-chaves-familia', { fase: 'buscar', chaves: fam.map(x => `${x.qty} ${DG_CAT_LABEL[x.cat]}`) });
+                await dgFetchFromFamily(fam);
+                return;
+            }
+        }
+        dgWantNow = false;
+        if (dgCycle) { await dgFinish(nivelBaixo ? pick.motivo : 'acabaram as chaves', true); return; }
+        dgSetWait(pick.motivo || 'sem chaves');
+    }
+
+    // Botões do painel.
+    function dgNow() {
+        if (!dgOn()) return { ok: false, msg: 'Ligue "Rodar as Dungeons sozinho" e salve antes.' };
+        dgStopped = false; dgRetryAt = 0; dgFails = 0; dgWantNow = true; dgFamilyCheckedAt = 0;
+        dgTick();
+        return { ok: true, msg: 'Conferindo as chaves e começando a próxima corrida…' };
+    }
+    function dgStop() {
+        dgStopped = true; dgWantNow = false;
+        const rodando = Boolean(dgState?.activeRunId);
+        if (!rodando && dgCycle && !dgWorking) dgTick();
+        return { ok: true, msg: rodando ? 'Parado: a corrida atual termina (o servidor não deixa cancelar) e depois a conta volta para a hunt.' : 'Parado: nenhuma corrida nova começa até "Jogar agora".' };
+    }
+    function dgReadNow() { dgReadAt = 0; return dgRead('botão'); }
+
+    function dgKeysLine() {
+        if (!dgState) return '';
+        const bag = DG_CATS.map(c => `${DG_CAT_LABEL[c]} ${dgBagQty(c)}`).join(' · ');
+        const famAt = typeof familyDepotAt === 'function' ? familyDepotAt() : 0;
+        const fam = famAt ? DG_CATS.map(c => dgFamilyQty(c)).some(q => q > 0) ? ` · família: ${DG_CATS.filter(c => dgFamilyQty(c) > 0).map(c => `${DG_CAT_LABEL[c]} ${dgFamilyQty(c)}`).join(', ')}` : ' · família: nenhuma' : '';
+        return `Chaves na mochila: ${bag}${fam}${dgLevel() ? ` · treinador Lv ${dgLevel()}` : ''}`;
+    }
+    function dgStatus(d) {
+        d = d || cfg;
+        if (!dgOn(d) && !dgCycle) return 'desligado';
+        if (dgStopped && !dgCycle) return 'parado pelo botão — "Jogar agora" retoma';
+        if (dgReadErr && !dgState) return `não consegui ler as Dungeons: ${dgReadErr}`;
+        if (!dgState) return 'estado ainda não lido (primeira leitura em até 20 s)';
+        const c = dgCycle;
+        const ciclo = c ? ` · ciclo: ${c.runs} ${c.runs === 1 ? 'corrida' : 'corridas'}, ${c.wins} ${c.wins === 1 ? 'vitória' : 'vitórias'}${c.from ? `, volta para ${c.from}` : ''}` : '';
+        if (dgState.activeRunId) return `corrida em andamento${ciclo}`;
+        if (dgPhase) return `${dgPhase}${ciclo}`;
+        if (Date.now() < dgRetryAt) return `o jogo recusou; tento de novo em ${Math.ceil((dgRetryAt - Date.now()) / 60000)} min${ciclo}`;
+        if (dgWaitNote) return `esperando: ${dgWaitNote}${ciclo}`;
+        const p = dgNextPick(dgState, d);
+        return p.cat ? `próxima: ${dgName(p.key)} (${DG_CAT_LABEL[p.cat]}, ${DG_TABS.find(t => t.key === p.tab)?.label})${ciclo}` : `${p.motivo}${ciclo}`;
+    }
+    function dgLastLine() {
+        const r = dgLast;
+        if (!r) return 'Nenhuma corrida vista nesta carga.';
+        return `Última corrida: ${DG_OUTCOME_LABEL[r.outcome] || r.outcome || '?'}${r.dungeonKey ? ` na ${dgName(r.dungeonKey)}` : ''}${r.chest ? ` · baú ${fmtNum(r.chest.qty)}× ${dgItemName(r.chest.id)}` : ''}${r.left ? ' · saiu no meio' : ''}${!r.contribOk ? ' · abaixo da contribuição mínima' : ''}`;
+    }
+
     // ---- Raid Mundial (v3.64.0): entrar na Raid do Darkrai em Cerulean enquanto ela estiver aberta, voltar para a hunt e avisar ----
     // Anúncio do jogo de 18/11/2026 ("RAID MUNDIAL — A INVASÃO DE DARKRAI", início às 20h de Brasília, até 30 jogadores por instância,
     // batalha cooperativa, loot exclusivo, bônus para o servidor) + bundle do mesmo dia (módulo de constantes `187440`: `RAID_SLUG`
@@ -7995,6 +8488,7 @@
         if (typeof humanPending === 'function' && humanPending()) return 'verificação humana pendente';
         if (typeof bossBusyReason === 'function' && bossBusyReason()) return bossBusyReason();
         if (typeof invRunActive === 'function' && invRunActive()) return 'Invasão Rocket em andamento';
+        if (typeof dgRunActive === 'function' && dgRunActive()) return 'corrida de Dungeon em andamento';   // v3.68.0
         if (typeof tripRunning !== 'undefined' && tripRunning) return 'viagem à cidade em andamento';
         if (typeof healBusy === 'function' && healBusy()) return 'cura na Nurse Joy em andamento';
         if (typeof idleRunning !== 'undefined' && idleRunning) return 'volta da cidade parada em andamento';
@@ -8580,9 +9074,9 @@
     // v3.64.0: `invBusy()`/`invBusyReason()` respondem também pela Raid Mundial (mesmas esperas: rotas, viagem, recarga, parada na
     // cidade, troca de líder, cura). Quem precisa só da invasão usa `invRunActive()`.
     function invRunActive() { return Boolean(invRun); }
-    function invBusy() { return Boolean(invRun) || (typeof raidBusy === 'function' && raidBusy()); }
+    function invBusy() { return Boolean(invRun) || (typeof raidBusy === 'function' && raidBusy()) || (typeof dgBusy === 'function' && dgBusy()); }   // v3.68.0: + ciclo de Dungeons
     function invBusyReason() {
-        if (!invRun) return typeof raidBusyReason === 'function' ? raidBusyReason() : null;
+        if (!invRun) return (typeof raidBusyReason === 'function' ? raidBusyReason() : null) || (typeof dgBusyReason === 'function' ? dgBusyReason() : null);
         if (invRun.fase === 'dentro') return `Invasão Rocket em andamento (wave ${invRun.wave || '?'}, ${invRun.kills || 0} Rockets)`;
         return `Invasão Rocket: ${invRun.fase}`;
     }
@@ -8667,6 +9161,7 @@
         if (typeof humanPending === 'function' && humanPending()) return 'verificação humana pendente';
         if (typeof bossBusyReason === 'function' && bossBusyReason()) return bossBusyReason();
         if (typeof raidBusyReason === 'function' && raidBusyReason()) return raidBusyReason();   // v3.64.0
+        if (typeof dgRunActive === 'function' && dgRunActive()) return 'corrida de Dungeon em andamento';   // v3.68.0
         if (typeof tripRunning !== 'undefined' && tripRunning) return 'viagem à cidade em andamento';
         if (typeof healBusy === 'function' && healBusy()) return 'cura na Nurse Joy em andamento';
         if (typeof idleRunning !== 'undefined' && idleRunning) return 'volta da cidade parada em andamento';
@@ -11169,6 +11664,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         { id: 'ginasio', icon: '🏟', label: 'Ginásio' },
         { id: 'invasao', icon: '🚀', label: 'Invasão' },
         { id: 'raid', icon: '🌑', label: 'Raid' },          // v3.64.0: Raid Mundial do Darkrai
+        { id: 'dungeon', icon: '🏰', label: 'Dungeon' },    // v3.68.0: Dungeons (Fendas Dimensionais)
         { id: 'boss', icon: '👹', label: 'Boss' },          // v3.60.0: Auto Boss em aba própria (antes na Treino)
         { id: 'sistema', icon: '⚙', label: 'Sistema' },
     ];
@@ -11242,6 +11738,11 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
                 if (d.raidAlerts !== false && !temAlertas) return 'warn';
                 return 'on';
             }
+            case 'dungeon': {   // v3.68.0
+                if (!dgOn(d)) return dgBusy() ? 'warn' : 'off';
+                if (!dgCatsOn(d).length || !temAlertas) return 'warn';
+                return 'on';
+            }
             case 'boss': {
                 if (!bossOn(d)) return bossBusy() ? 'warn' : 'off';
                 if (d.bossAlerts !== false && !temAlertas) return 'warn';
@@ -11267,6 +11768,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             `Ginásios: ${d.gymEnabled ? ['insígnias', d.gymBonus !== false ? 'bônus' : '', d.gymRedo !== false ? 'refaz a cada 48 h' : ''].filter(Boolean).join(' + ') : 'desligados'}`,
             `Invasão: ${d.invEnabled ? `entra${invHours(d).length ? ` às ${invHours(d).map(h => `${h}h`).join(', ')}` : ' em toda janela'}${invKeepEnergy(d) ? `, reserva ${invKeepEnergy(d)}` : ''}` : 'desligada'}${d.invJennyEnabled ? ` + Jenny (${invJennyOffer(d) || 'sem oferta'})` : ''}`,
             `Raid: ${raidOn(d) ? `entra no Darkrai e reentra enquanto houver tempo de arena${d.raidFamilyEnabled ? ' (com a família)' : ''}` : 'desligada'}`,
+            `Dungeon: ${dgOn(d) ? `${dgCatsOn(d).map(c => `${DG_CAT_LABEL[c]} (${dgName(dgPick(d, c))})`).join(' → ') || 'nenhuma chave marcada'}, ${d.dungeonTab === 'auto' ? 'região pelo nível' : (DG_TABS.find(t => t.key === d.dungeonTab)?.label || 'Kanto')}${d.dungeonFromFamily !== false ? ' + chaves da família' : ''}${d.dungeonReturnHunt !== false ? ' + volta para a hunt' : ''}` : 'desligado'}`,
             `Boss: ${bossOn(d) ? `retoma o Auto Boss${d.bossResumeOnLoss ? ' (até após derrota)' : ''}` : 'retomada desligada'}${d.bossRepeat !== false ? ' + repete até acabar as fichas' : ''}${d.bossReturnHunt !== false ? ' + volta para a hunt' : ''}${bossActive() ? ' · rodando' : ''}`,
             `Recarga: ${d.reloadEnabled ? `${d.reloadEveryMin}${d.reloadEveryMaxMin > d.reloadEveryMin ? `–${d.reloadEveryMaxMin}` : ''} min` : 'desligada'}`,
             holdActive() ? '⏸ esperando na cidade (botão do painel)' : '',
@@ -11696,6 +12198,25 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <div id="pg-dn-raidfam-list" class="dn-items dn-famlist"></div>
                     </div>
                 </section>
+                <section class="dn-pane" data-pane="dungeon" hidden>
+                    <div class="dn-section">
+                        <h3>🏰 Dungeons: corridas Solo até acabarem as chaves</h3>
+                        <label class="dn-toggle"><input id="pg-dn-dg" type="checkbox"><span class="sw"></span>Rodar as Dungeons sozinho <span class="dn-hint">(Solo; 1 chave por corrida; corridas de até 10 min)</span></label>
+                        <div class="dn-hint">Quais chaves gastar e em qual dungeon (marcadas = gasta, nesta ordem):</div>
+                        ${DG_CATS.map(c => `<div class="dn-inline"><label class="dn-toggle dn-toggle--sm"><input id="pg-dn-dg-k-${c}" type="checkbox"><span class="sw"></span>${DG_CAT_LABEL[c]}</label> <select id="pg-dn-dg-p-${c}" class="dn-input">${DG_LIST[c].map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></div>`).join('')}
+                        <div class="dn-inline">Região <select id="pg-dn-dg-tab" class="dn-input"><option value="kanto">Kanto (Lv 80+)</option><option value="outland">Outland (Lv 150+)</option><option value="orre">Orre (Lv 500+)</option><option value="nightmare">Nightmare World (Lv 2000+)</option><option value="auto">Automático (a mais alta do meu nível)</option></select> <span class="dn-hint">(nível do treinador)</span></div>
+                        <label class="dn-toggle"><input id="pg-dn-dg-family" type="checkbox"><span class="sw"></span>Sem chave na mochila, buscar no depósito da família <span class="dn-hint">(tira todas as chaves dos tipos marcados; 1 movimento por tipo)</span></label>
+                        <label class="dn-toggle"><input id="pg-dn-dg-return" type="checkbox"><span class="sw"></span>Voltar para a hunt quando acabarem as chaves <span class="dn-hint">(a hunt de onde saiu; senão a hunt padrão da Parada na cidade)</span></label>
+                        <label class="dn-toggle"><input id="pg-dn-dg-alert-run" type="checkbox"><span class="sw"></span>Avisar no canal de Alertas a cada corrida <span class="dn-hint">(resultado e baú; o fim do ciclo sempre avisa)</span></label>
+                        <p class="dn-help">Gasta primeiro as chaves mais raras: Crystal → Golden → Silver → Bronze (os baús das Bronze dão Silver e os das Silver dão Golden). A conta sai da hunt, cura na Joy e faz as corridas seguidas a partir da cidade; a corrida é resolvida pelo servidor e a tela só mostra o replay. Na vitória o script abre o 1º baú na hora. Sem chave na mochila, tira as da família (com a opção ligada) e continua. Quando não sobra chave nenhuma, cura e volta para a hunt. Enquanto o ciclo dura, viagem à cidade, parada na cidade, recarga, rotas e troca de líder esperam; a Invasão Rocket e a Raid entram entre uma corrida e outra. Dupla/Trio ficam com você (o script só joga Solo). As chaves ficam fora da venda e do guardar enquanto o módulo está ligado.</p>
+                        <div class="dn-actions">
+                            <button type="button" class="dn-btn dn-btn--primary dn-btn--sm" id="pg-dn-dg-now" title="Confere as chaves (mochila e família) e começa a próxima corrida.">▶ Jogar agora</button>
+                            <button type="button" class="dn-btn dn-btn--sm" id="pg-dn-dg-stop" title="Não começa corrida nova (a atual termina) e volta para a hunt.">■ Parar</button>
+                            <button type="button" class="dn-btn dn-btn--ghost dn-btn--sm" id="pg-dn-dg-read" title="Lê as Dungeons do jogo (chaves, corrida em andamento).">⟳ Ler estado</button>
+                        </div>
+                        <div class="dn-status col"><div id="pg-dn-dg-status"></div><div id="pg-dn-dg-keys" class="dn-hint"></div><div id="pg-dn-dg-last" class="dn-hint"></div></div>
+                    </div>
+                </section>
                 <section class="dn-pane" data-pane="boss" hidden>
                     <div class="dn-section">
                         <h3>👹 Iniciar o Auto Boss</h3>
@@ -11906,6 +12427,13 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 raidFamilyEnabled: $('#pg-dn-raidfam').checked,
                 raidFamilyPokes: (raidFamDraft || raidFamList(cfg)).map(x => Object.assign({}, x)),
                 raidQueuePos: Math.max(1, Math.min(8, parseInt($('#pg-dn-raidfam-pos').value, 10) || 1)),
+                dungeonEnabled: $('#pg-dn-dg').checked,
+                dungeonKeys: Object.fromEntries([...DG_CATS].reverse().map(c => [c, $(`#pg-dn-dg-k-${c}`).checked])),
+                dungeonPick: Object.fromEntries([...DG_CATS].reverse().map(c => [c, $(`#pg-dn-dg-p-${c}`).value])),
+                dungeonTab: $('#pg-dn-dg-tab').value,
+                dungeonFromFamily: $('#pg-dn-dg-family').checked,
+                dungeonReturnHunt: $('#pg-dn-dg-return').checked,
+                dungeonAlertRun: $('#pg-dn-dg-alert-run').checked,
                 bossResumeEnabled: $('#pg-dn-boss').checked,
                 bossResumeOnLoss: $('#pg-dn-boss-loss').checked,
                 bossAlerts: $('#pg-dn-boss-alerts').checked,
@@ -12446,6 +12974,18 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             flash(ok ? '🌑 Perguntei ao jogo se há Raid aberta…' : '⚠ Socket do jogo fechado: recarregue o painel.', ok ? 'info' : 'warn', 6000);
             setTimeout(renderRaid, 1500);
         };
+        // ---- Dungeons (v3.68.0) ----
+        function renderDungeon() {
+            const d = current();
+            $('#pg-dn-dg-status').textContent = `Dungeons${dgOn(d) ? '' : ' (desligado)'}: ${dgStatus(d)}`;
+            $('#pg-dn-dg-keys').textContent = dgKeysLine();
+            $('#pg-dn-dg-last').textContent = dgLastLine();
+        }
+        onDungeonChange = () => { if (!panel.hidden) renderDungeon(); };
+        setInterval(() => { if (!panel.hidden && loadUi().tab === 'dungeon') renderDungeon(); }, 5000);
+        $('#pg-dn-dg-now').onclick = () => { const r = dgNow(); flash(`${r.ok ? '✔' : '⚠'} ${r.msg}`, r.ok ? 'ok' : 'warn', 10000); renderDungeon(); };
+        $('#pg-dn-dg-stop').onclick = () => { const r = dgStop(); flash(`■ ${r.msg}`, 'info', 10000); renderDungeon(); };
+        $('#pg-dn-dg-read').onclick = () => { flash('🏰 Lendo as Dungeons…', 'info', 4000); dgReadNow().then(renderDungeon); };
         // ---- Breeding (v3.29.0) ----
         const breedEsc = (v) => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         function breedBoxOptions() {
@@ -12981,7 +13521,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // ---- preencher e redesenhar tudo ----
         function renderLive() {
-            renderChannels(); renderQuality(); renderBalls(); renderSupply(); renderHeal(); renderIdle(); renderMarket(); renderHold(); renderSellCount(); renderPokeSell(); renderRoute(); renderDaily(); renderGift(); renderEvolve(); renderSlot(); renderBoss(); renderInv(); renderRaid(); renderBreed(); renderGuild(); renderFarm(); renderCatch(); renderClan(); renderDeposit(); renderTrip(); renderState();
+            renderChannels(); renderQuality(); renderBalls(); renderSupply(); renderHeal(); renderIdle(); renderMarket(); renderHold(); renderSellCount(); renderPokeSell(); renderRoute(); renderDaily(); renderGift(); renderEvolve(); renderSlot(); renderBoss(); renderInv(); renderRaid(); renderDungeon(); renderBreed(); renderGuild(); renderFarm(); renderCatch(); renderClan(); renderDeposit(); renderTrip(); renderState();
         }
         function fill() {
             $('#pg-dn-hook').value = cfg.webhookUrl;
@@ -13074,6 +13614,12 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-raidfam').checked = Boolean(cfg.raidFamilyEnabled);
             $('#pg-dn-raidfam-pos').value = String(raidFamPos(cfg));
             raidFamDraft = null;
+            $('#pg-dn-dg').checked = Boolean(cfg.dungeonEnabled);
+            for (const c of DG_CATS) { $(`#pg-dn-dg-k-${c}`).checked = Boolean((cfg.dungeonKeys || {})[c]); $(`#pg-dn-dg-p-${c}`).value = dgPick(cfg, c); }
+            $('#pg-dn-dg-tab').value = ['kanto', 'outland', 'orre', 'nightmare', 'auto'].includes(cfg.dungeonTab) ? cfg.dungeonTab : 'kanto';
+            $('#pg-dn-dg-family').checked = cfg.dungeonFromFamily !== false;
+            $('#pg-dn-dg-return').checked = cfg.dungeonReturnHunt !== false;
+            $('#pg-dn-dg-alert-run').checked = Boolean(cfg.dungeonAlertRun);
             $('#pg-dn-boss').checked = cfg.bossResumeEnabled !== false;
             $('#pg-dn-boss-loss').checked = Boolean(cfg.bossResumeOnLoss);
             $('#pg-dn-boss-alerts').checked = cfg.bossAlerts !== false;
@@ -13595,6 +14141,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     holdLoad();   // v3.44.0: espera na cidade ligada na carga anterior continua (antes de loadResume: a volta da recarga respeita)
     loadResume(); // antes do painel e dos timers: restaura o que a carga anterior guardou
     bossLoad();   // v3.43.0: Auto Boss pedido na carga anterior (o frame do auto-boss-get decide se ainda roda)
+    dgLoad();     // v3.68.0: ciclo de Dungeons da carga anterior (hunt de volta)
     raidLoad();   // v3.64.0: Raid Mundial (dia esgotado, tentativas, participação em andamento na carga anterior)
     invLoad();    // v3.50.0: rodada da Invasão Rocket em andamento na carga anterior (hunt de volta e progresso)
     if (cfg.reloadEnabled) scheduleReload();
@@ -13618,6 +14165,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     setTimeout(humanSniff, 15000);  // v3.40.0: lê o prazo da verificação humana uma vez (REST) para confirmar o formato no log
     setInterval(humanWatchTick, HUMAN_WATCH_MS);   // v3.40.0: janela "Confirme que você é humano" / widget do Turnstile aberto
     setInterval(bossTick, BOSS_TICK_MS);   // v3.43.0: sessão do Auto Boss muda sem frame há 10 min: pergunta ao servidor
+    setInterval(dgTick, DG_TICK_MS);   // v3.68.0: Dungeons (corridas seguidas, baú, chaves da família, volta)
+    if (cfg.dungeonEnabled) setTimeout(dgTick, 11000);
     setInterval(raidTick, RAID_TICK_MS);   // v3.64.0: Raid Mundial (entrada enquanto aberta, fim da participação)
     setInterval(invTick, INV_TICK_MS);   // v3.50.0: Invasão Rocket (entrada por janela, fim da rodada, Officer Jenny)
     if (cfg.breedEnabled) setTimeout(() => breedTick(true), 9000);   // 1ª leitura da incubadora logo após a carga
