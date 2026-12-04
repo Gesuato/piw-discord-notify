@@ -130,6 +130,17 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   "🧾 Últimas compras" na aba (compras e falhas, 30 por conta, em `localStorage.pgDiscordNotifyMarket` — FORA do cfg, não entra no
   Exportar/Importar; `marketHistAdd`/`marketHistory`; botão "Limpar últimas compras"). Logs
   `mercado-campos`, `mercado`, `mercado-compra`, `mercado-erro`, `mercado-zerado`. Teste: `node test/market.test.js` (`loadMarketModule`).
+  v3.69.0 **Revenda em ciclo** (pedido do usuário em 04/12/2026: "compro Boss Token por 1 diamante, vendo por 109.999.999 gold, compro
+  diamante a ~7.000.000 gold e compro mais token, em loop"): bloco "🔁 Revenda em ciclo" da aba Mercado, `cfg.marketFlipEnabled`/
+  `marketFlipItem`/`marketFlipBuyMax` (diamonds por unidade)/`marketFlipSellPrice` (gold por unidade)/`marketFlipDiamondMax` (gold por
+  diamond, 0 = não compra diamond)/`marketFlipKeep` (fica na mochila). Roda DENTRO do `marketScan` (mesmo relógio, mesma lista; o tique
+  lê com o ciclo ligado mesmo sem pedidos): `marketFlipRun` 1) compra o item em DIAMONDS até o preço; 2) sobrou item barato → `GET
+  /api/game/shop` (gold) e compra diamond (anúncio kind `diamonds` em GOLD) só o que falta, e SÓ com lucro (`marketFlipProfit` = venda × 0,97
+  − buyMax × diamondMax > 0); repete 1; 3) mochila por `GET /api/game/depot` e `sell { kind, refId, quantity: 1, price, currency:'GOLD' }`
+  UM por POST (quantidade 1 = preço igual se o servidor ler por unidade ou total; resposta do `sell` ainda NÃO vista), até 5 por leitura.
+  Reservas `marketKeepGold`/`marketKeepDiamonds` valem; até 10 compras por leitura. `marketFlipKeepsItem` tira o item da venda no NPC e do
+  guardar. Logs `mercado-ciclo { fase: compra|anuncio|fim|item }`, `mercado-ciclo-erro`; histórico da aba marca anúncios (`venda: true`).
+  Caso 13 do `test/market.test.js`.
 - Cura na Joy (v3.22.0, aba Compras → 💊 Nurse Joy, `cfg.healJoyEnabled`, módulo `// ---- Cura na Joy` antes da Lógica
   principal; bundle em 29/09/2026, campos ainda não vistos no log): `field` traz `fainted`, `reviveInMs`, `noRevive` (time
   inteiro), `heroHp`; sem Revive o servidor manda `field-teleport-city` (a tela vai a Cerulean e envia `set-city`, mas NÃO

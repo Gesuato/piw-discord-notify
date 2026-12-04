@@ -1521,6 +1521,7 @@ function loadMarketModule(cfg, init) {
             parseMarketLine, parseMarketText, marketParsePrice, marketList, marketOn, marketPending, marketResolve, marketKeepsItem, marketScan, marketTick,
             marketNow, marketReset, marketRearm, marketStatus, marketOnBalls, marketNoteGold, marketNoteDiamonds, marketEntryDone, marketLineText, marketCur, marketEveryRange, marketEveryMs, marketHistory, marketHistClear, marketNoteCatalog,
             marketItemIds, marketFamilyOn, marketFamilyEntries, marketFamilyWanted, marketFamilyDeposited,
+            marketFlipOn, marketFlipKeepsItem, marketFlipStatus, marketFlipProfit, get marketFlipLast() { return marketFlipLast; },
             get marketDiamonds() { return marketDiamonds; }, get marketGold() { return marketGold; }, get marketNextAt() { return marketNextAt; }, get marketLast() { return marketLast; }, get marketRunning() { return marketRunning; },
         };`);
     const api = factory(...Object.values(ctx));

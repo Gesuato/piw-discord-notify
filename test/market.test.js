@@ -270,5 +270,55 @@ const base = () => ({ marketEnabled: true, marketEveryMin: 3, marketKeepGold: 0,
         assert(!dd.marketFamilyOn(cd) && !dd.marketFamilyEntries(cd).length && !dd.marketFamilyWanted() && dd.marketKeepsItem(300), 'desligado: nada para a família e o item segue segurado');
     }
 
+    // 13) v3.69.0 revenda em ciclo: compra o item em diamonds até o preço, falta diamond -> compra diamond em gold (só o que falta,
+    //     só com lucro), compra mais item, anuncia a mochila 1 por POST (menos o que fica); nunca o próprio anúncio; item fora da venda
+    {
+        const items = ITEMS.concat([{ id: 70000, name: 'Bronze Boss Token', category: 'misc', npcPrice: 0 }]);
+        const cfg = Object.assign(base(), { marketEnabled: false, marketList: [], marketFlipEnabled: true, marketFlipItem: 'bronze boss token', marketFlipBuyMax: 1, marketFlipSellPrice: 109999999, marketFlipDiamondMax: 7000000, marketFlipKeep: 1, marketKeepGold: 1000000 });
+        const listings = [
+            { id: 'T1', kind: 'item', refId: 70000, name: 'Bronze Boss Token', price: 1, currency: 'DIAMONDS', quantity: 5 },
+            { id: 'T2', kind: 'item', refId: 70000, name: 'Bronze Boss Token', price: 2, currency: 'DIAMONDS', quantity: 50 },
+            { id: 'T3', kind: 'item', refId: 70000, name: 'Bronze Boss Token', price: 120000000, currency: 'GOLD', quantity: 3, ids: ['T3', 'M1'] },
+            { id: 'D1', kind: 'diamonds', refId: 0, name: 'Diamonds', price: 6999999, currency: 'GOLD', quantity: 10 },
+            { id: 'D2', kind: 'diamonds', refId: 0, name: 'Diamonds', price: 9000000, currency: 'GOLD', quantity: 10 },
+        ];
+        const { api, state } = loadMarketModule(cfg, { items, api: (url, opts) => {
+            if (url.startsWith('/api/game/market?')) return { listings, mine: [{ id: 'M1', quantity: 1, name: 'Bronze Boss Token', currency: 'GOLD' }] };
+            if (url === '/api/game/diamonds') return { diamonds: 2 };
+            if (url === '/api/game/shop') return { gold: 30000000 };
+            if (url === '/api/game/depot') return { inventory: [{ id: 70000, name: 'Bronze Boss Token', quantity: 9 }] };
+            return { ok: true };
+        } });
+        assert(api.marketFlipOn() && !api.marketOn() && api.marketFlipProfit() === Math.floor(109999999 * 0.97) - 7000000, 'ligado só o ciclo; lucro por unidade');
+        assert(api.marketFlipKeepsItem(70000) && !api.marketFlipKeepsItem(300), 'item do ciclo fora da venda/guardar');
+        api.marketTick();
+        for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+        const posts = state.calls.filter(c => c.url === '/api/game/market/action').map(c => c.body);
+        const buys = posts.filter(b => b.action === 'buy-stack'), sells = posts.filter(b => b.action === 'sell');
+        assert(buys[0].kind === 'item' && buys[0].refId === 70000 && buys[0].currency === 'DIAMONDS' && buys[0].price === 1 && buys[0].quantity === 2, '1º: 2 tokens com os 2 diamonds: ' + JSON.stringify(buys[0]));
+        assert(buys[1].kind === 'diamonds' && buys[1].currency === 'GOLD' && buys[1].price === 6999999 && buys[1].quantity === 3 && JSON.stringify(buys[1].ids) === '["D1"]', '2º: só os 3 diamonds que faltam (gold 30M − reserva 1M dá 4): ' + JSON.stringify(buys[1]));
+        assert(buys[2].kind === 'item' && buys[2].quantity === 3 && buys[2].price === 1 && buys.length === 3, '3º: mais 3 tokens; nenhum a 2 💎 nem o diamond a 9M: ' + JSON.stringify(buys));
+        assert(sells.length === 5 && sells.every(s => s.kind === 'item' && s.refId === 70000 && s.quantity === 1 && s.price === 109999999 && s.currency === 'GOLD'), 'anuncia 5 (máx. por leitura; 9 − 1 que fica), 1 por POST: ' + JSON.stringify(sells));
+        const st = api.marketFlipLast;
+        assert(st.anuncios === 5 && st.naMochila === 4 && st.meusAnuncios === 6 && st.menorVenda === 120000000 && st.menorItem === 1 && st.menorDiamond === 6999999, 'estado: ' + JSON.stringify(st));
+        assert(state.hooks.some(h => /revenda de \*\*Bronze Boss Token\*\*/.test(h.content) && /Anunciou 5/.test(h.desc)), 'aviso: ' + JSON.stringify(state.hooks));
+        assert(api.marketHistory().some(h => h.venda && h.qtd === 1) && /lucro ~/.test(api.marketFlipStatus(cfg)) && /anunciou 5/.test(api.marketFlipStatus(cfg)), 'histórico/status: ' + api.marketFlipStatus(cfg));
+        // sem lucro: não compra diamond, avisa
+        const c2 = Object.assign({}, cfg, { marketFlipDiamondMax: 120000000 });
+        const { api: b, state: s2 } = loadMarketModule(c2, { items, api: (url) => url.startsWith('/api/game/market?') ? { listings, mine: [] } : url === '/api/game/diamonds' ? { diamonds: 0 } : url === '/api/game/depot' ? { inventory: [] } : { ok: true } });
+        await b.marketScan('teste');
+        assert(!s2.calls.some(c => c.body && c.body.kind === 'diamonds') && /sem lucro/.test(b.marketFlipStatus(c2)), 'sem lucro: nada de diamond: ' + b.marketFlipStatus(c2));
+        // anúncio recusado: para e registra
+        const c3 = Object.assign({}, cfg, { marketFlipDiamondMax: 0, marketFlipKeep: 0 });
+        const { api: c, state: s3 } = loadMarketModule(c3, { items, api: (url, opts) => url.startsWith('/api/game/market?') ? { listings: [], mine: [] } : url === '/api/game/diamonds' ? { diamonds: 0 } : url === '/api/game/depot' ? { inventory: [{ id: 70000, quantity: 3 }] } : { ok: false, error: 'Taxa insuficiente' } });
+        await c.marketScan('teste');
+        assert(s3.calls.filter(x => x.body && x.body.action === 'sell').length === 1 && /Taxa insuficiente/.test(c.marketFlipStatus(c3)) && c.marketHistory()[0].erro === 'Taxa insuficiente', 'recusa para no 1º: ' + c.marketFlipStatus(c3));
+        // desligado: não segura o item nem lê
+        const c4 = Object.assign({}, cfg, { marketFlipEnabled: false });
+        const { api: d4, state: s4 } = loadMarketModule(c4, { items });
+        d4.marketTick();
+        assert(!d4.marketFlipKeepsItem(70000) && s4.calls.length === 0 && d4.marketFlipStatus(c4) === 'desligado', 'desligado');
+    }
+
     console.log('market.test.js OK');
 })().catch(e => { console.error(e); process.exit(1); });

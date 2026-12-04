@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.68.1
+// @version      3.69.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.68.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.69.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -56,6 +56,12 @@
         marketKeepGold: 0,      // gold que fica sempre na conta (não gasta abaixo disto)
         marketKeepDiamonds: 0,  // v3.53.1 diamonds que ficam sempre na conta (pedidos em diamantes)
         marketToFamily: true,   // v3.59.0 o que o Mercado comprou vai para o depósito da família na próxima viagem à cidade (pedido do usuário em 10/11/2026)
+        marketFlipEnabled: false,  // v3.69.0 revenda em ciclo: compra o item em diamonds, anuncia por gold, compra diamond com gold, repete
+        marketFlipItem: '',        // nome do item do ciclo (ex.: Bronze Boss Token)
+        marketFlipBuyMax: 0,       // diamonds por unidade (compra o item por até isto)
+        marketFlipSellPrice: 0,    // gold por unidade do anúncio
+        marketFlipDiamondMax: 0,   // gold por diamond (compra diamond por até isto; 0 = não compra diamond)
+        marketFlipKeep: 0,         // unidades do item que ficam na mochila (nunca anunciadas)
         sellEnabled: false,     // vender drops marcados da hunt atual periodicamente
         sellEveryMin: 10,       // intervalo mínimo da venda automática (minutos)
         sellEveryMaxMin: 0,     // intervalo máximo; 0 ou <= mínimo = intervalo fixo. Entre os dois é sorteado
@@ -1383,7 +1389,7 @@
         return (async () => {
             if (typeof loadItemsCatalog === 'function' && (typeof itemsCatalog === 'undefined' || !itemsCatalog)) { try { await loadItemsCatalog(); } catch { /* sem catálogo: só bolas resolvem */ } }
             const pend = marketPending();
-            if (pend.some(e => marketCur(e) === 'DIAMONDS')) {   // v3.53.1: pedido em diamantes: saldo fresco antes de decidir
+            if (pend.some(e => marketCur(e) === 'DIAMONDS') || marketFlipOn()) {   // v3.53.1: pedido em diamantes: saldo fresco antes de decidir (v3.69.0: e o ciclo)
                 try { const dj = await gameApi(MARKET_DIAMONDS_URL); marketNoteDiamonds(dj?.diamonds); }
                 catch (err) { logEvent('mercado-erro', { fase: 'diamonds', erro: String(err?.message || err) }); }
             }
@@ -1458,16 +1464,226 @@
                 }
             }
             if (compras.some(c => c.qtd > 0)) saveCfg(cfg);
+            const ciclo = marketFlipOn() ? await marketFlipRun(listings, mine, data?.mine, motivo) : null;   // v3.69.0
             marketLast = { at: Date.now(), erro: null, ofertas, anuncios: listings.length };
             if (!(marketNextAt > Date.now())) marketNextAt = Date.now() + marketEveryMs();
             logEvent('mercado', { motivo, anuncios: listings.length, pendentes: pend.length, proximaMin: Math.round((marketNextAt - Date.now()) / 60000), ofertas, compras: compras.length ? compras.map(c => `${c.item}: ${c.qtd} a ${c.preco} ${c.moeda}${c.erro ? ` (${c.erro})` : ''}`) : undefined, gold: marketGold, diamonds: marketDiamonds });
             if (compras.length) marketAlert(compras);
             marketNotify();
             const feitas = compras.filter(c => c.qtd > 0);
-            return { ok: true, msg: feitas.length ? `comprou ${feitas.map(c => `${c.qtd} ${c.item} a ${fmtNumBR(c.preco)} ${c.moeda}`).join(', ')}` : `nada a comprar (${listings.length} anúncios lidos)` };
+            const msgCiclo = ciclo ? ` · ciclo: ${marketFlipSummary(ciclo)}` : '';
+            return { ok: true, msg: (feitas.length ? `comprou ${feitas.map(c => `${c.qtd} ${c.item} a ${fmtNumBR(c.preco)} ${c.moeda}`).join(', ')}` : `nada a comprar (${listings.length} anúncios lidos)`) + msgCiclo };
         })().finally(() => { marketRunning = false; });
     }
     function fmtNumBR(n) { return Number(n).toLocaleString('pt-BR'); }
+
+
+    // ---- Revenda em ciclo (v3.69.0) ----
+    // Pedido do usuário em 04/12/2026: "compro o Boss Token por 1 diamante, vendo por 109.999.999 gold; o diamante sai por ~7.000.000
+    // gold: comprar token -> vender token -> comprar diamante -> comprar mais token, em loop". Cada leitura do mercado (mesmo relógio e
+    // mesma lista dos pedidos acima) faz, nesta ordem:
+    //   1) compra o item em DIAMONDS por até `marketFlipBuyMax` por unidade (mais barato primeiro, nunca o próprio anúncio; reserva
+    //      `marketKeepDiamonds`);
+    //   2) sobrou item barato e faltou diamond: lê o gold (`GET /api/game/shop` -> { gold }) e compra diamond (anúncio kind 'diamonds' em
+    //      GOLD) por até `marketFlipDiamondMax` cada, só o que falta para o item barato que sobrou (reserva `marketKeepGold`) — e SÓ se o
+    //      ciclo dá lucro (diamond × preço do item < venda × 97%, taxa do mercado 2–3%); depois repete o passo 1;
+    //   3) anuncia o item da mochila (`GET /api/game/depot` -> inventory, menos `marketFlipKeep`) por `marketFlipSellPrice` gold:
+    //      `sell { kind, refId, quantity: 1, price, currency: 'GOLD' }`, UM anúncio de 1 unidade por POST — com quantidade 1 o preço é o
+    //      mesmo se o servidor ler por unidade ou pelo total (resposta do `sell` ainda NÃO vista no log: `mercado-ciclo { resposta }`).
+    //      Até MARKET_FLIP_LIST_PER_SCAN anúncios por leitura.
+    // O gold da venda chega quando alguém compra; a leitura seguinte usa o gold novo. O item do ciclo fica fora da venda no NPC e do
+    // guardar na cidade (`marketFlipKeepsItem`).
+    const MARKET_FLIP_LIST_PER_SCAN = 5;
+    const MARKET_FLIP_MAX_BUYS = 10;       // compras (item + diamond) por leitura
+    const MARKET_FLIP_FEE = 0.97;
+    const MARKET_DEPOT_URL = '/api/game/depot';
+    const MARKET_SHOP_URL = '/api/game/shop';
+    let marketFlipLast = null;              // { at, item, compras[], anuncios, naMochila, meusAnuncios, menorItem, menorDiamond, menorVenda, avisos[], erro }
+    function marketFlipNum(v) { return Math.max(0, Math.floor(Number(v) || 0)); }
+    function marketFlipBuyMax(d) { return marketFlipNum((d || cfg).marketFlipBuyMax); }
+    function marketFlipSellPrice(d) { return marketFlipNum((d || cfg).marketFlipSellPrice); }
+    function marketFlipDiaMax(d) { return marketFlipNum((d || cfg).marketFlipDiamondMax); }
+    function marketFlipKeep(d) { return marketFlipNum((d || cfg).marketFlipKeep); }
+    function marketFlipReady(d) { d = d || cfg; return Boolean(String(d.marketFlipItem || '').trim()) && marketFlipBuyMax(d) > 0 && marketFlipSellPrice(d) > 0; }
+    function marketFlipOn(d) { d = d || cfg; return Boolean(d.marketFlipEnabled) && marketFlipReady(d); }
+    // Lucro por unidade em gold (venda menos a taxa menos o custo em diamond comprado com gold); null = sem preço de diamond.
+    function marketFlipProfit(d) { const dia = marketFlipDiaMax(d); return dia ? Math.floor(marketFlipSellPrice(d) * MARKET_FLIP_FEE) - marketFlipBuyMax(d) * dia : null; }
+    function marketFlipKeepsItem(id) {
+        if (!marketFlipOn()) return false;
+        const r = marketResolve({ item: cfg.marketFlipItem });
+        return Boolean(r && r.kind === 'item' && r.refId === Number(id));
+    }
+    function marketFlipSummary(st) {
+        if (!st) return 'ainda não rodou';
+        if (st.erro) return st.erro;
+        const p = [];
+        const itens = st.compras.filter(c => c.qtd > 0 && c.item !== 'Diamond').reduce((a, c) => a + c.qtd, 0);
+        const dias = st.compras.filter(c => c.qtd > 0 && c.item === 'Diamond').reduce((a, c) => a + c.qtd, 0);
+        if (itens) p.push(`comprou ${fmtNumBR(itens)} ${st.item}`);
+        if (dias) p.push(`comprou ${fmtNumBR(dias)} diamond(s)`);
+        if (st.anuncios) p.push(`anunciou ${st.anuncios}`);
+        if (!p.length) p.push('nada a fazer');
+        if (st.avisos.length) p.push(st.avisos.join('; '));
+        return p.join(', ');
+    }
+    async function marketFlipRun(listings, mine, mineList, motivo) {
+        const st = { at: Date.now(), item: null, compras: [], anuncios: 0, naMochila: null, meusAnuncios: null, menorItem: null, menorDiamond: null, menorVenda: null, avisos: [], erro: null };
+        marketFlipLast = st;
+        const r = marketResolve({ item: cfg.marketFlipItem });
+        if (!r) { st.erro = `"${cfg.marketFlipItem}" não existe no catálogo do jogo nem no do mercado (confira o nome)`; logEvent('mercado-ciclo', { fase: 'item', erro: st.erro, motivo }); return st; }
+        st.item = r.name;
+        const moeda = (l) => String(l?.currency || 'GOLD').toUpperCase();
+        const pilha = (l) => {
+            const ids = Array.isArray(l.ids) && l.ids.length ? l.ids : [l.id];
+            const minha = ids.reduce((a, id) => a + (mine.get(String(id)) || 0), 0);
+            return { ids, refId: Number(l.refId) || 0, price: Math.floor(Number(l.price)), buyable: Math.max(0, Math.floor(Number(l.quantity) || 0) - minha) };
+        };
+        const doItem = (l) => l && l.kind === r.kind && Number(l.refId) === r.refId && Number(l.price) > 0;
+        const porPreco = (a, b) => a.price - b.price;
+        const itens = listings.filter(l => doItem(l) && moeda(l) === 'DIAMONDS').map(pilha).filter(c => c.buyable > 0).sort(porPreco);
+        const diamonds = listings.filter(l => l && l.kind === 'diamonds' && moeda(l) === 'GOLD' && Number(l.price) > 0).map(pilha).filter(c => c.buyable > 0).sort(porPreco);
+        const vendas = listings.filter(l => doItem(l) && moeda(l) === 'GOLD').map(pilha).filter(c => c.buyable > 0).sort(porPreco);   // dos outros (sem os meus)
+        st.menorItem = itens.length ? itens[0].price : null;
+        st.menorDiamond = diamonds.length ? diamonds[0].price : null;
+        st.menorVenda = vendas.length ? vendas[0].price : null;
+        if (Array.isArray(mineList)) st.meusAnuncios = mineList.filter(m => m && marketNameKey(m.name) === marketNameKey(r.name) && moeda(m) === 'GOLD').reduce((a, m) => a + marketFlipNum(m.quantity), 0);
+        const buyMax = marketFlipBuyMax(), diaMax = marketFlipDiaMax(), venda = marketFlipSellPrice();
+        let buys = 0, parou = false;
+        const comprar = async (kind, refId, c, want, cur, nome) => {
+            buys++;
+            const body = { action: 'buy-stack', kind, refId, price: c.price, currency: cur, quantity: want, ids: c.ids };
+            let resp;
+            try { resp = await gameApi(MARKET_ACTION_URL, { method: 'POST', body: JSON.stringify(body) }); }
+            catch (err) {
+                const msg = String(err?.message || err);
+                logEvent('mercado-ciclo-erro', { fase: 'compra', item: nome, moeda: marketCurName(cur), preco: c.price, qtd: want, erro: msg, motivo });
+                st.compras.push({ item: nome, qtd: 0, preco: c.price, moeda: marketCurName(cur), erro: msg });
+                marketHistAdd({ item: nome, qtd: 0, pedido: want, preco: c.price, moeda: marketCurName(cur), total: 0, erro: msg });
+                if (marketIsLimit(msg)) marketNextAt = Date.now() + MARKET_BACKOFF_MS;
+                parou = true;
+                return 0;
+            }
+            const got = marketBoughtFrom(resp, want);
+            if (resp && resp.gold != null) marketNoteGold(resp.gold);
+            if (resp && resp.diamonds != null) marketNoteDiamonds(resp.diamonds);
+            if (got > 0 && (resp == null || (cur === 'DIAMONDS' ? resp.diamonds : resp.gold) == null)) marketSpend(cur, got * c.price);
+            if (got > 0 && kind === 'diamonds' && (resp == null || resp.diamonds == null) && marketDiamonds != null) marketDiamonds += got;   // diamond comprado entra no saldo
+            c.buyable = Math.max(0, c.buyable - got);
+            logEvent('mercado-ciclo', { fase: 'compra', item: nome, kind, refId, moeda: marketCurName(cur), preco: c.price, pedido: want, comprado: got, gold: marketGold, diamonds: marketDiamonds, motivo, resposta: marketRespSummary(resp) });
+            st.compras.push({ item: nome, qtd: got, preco: c.price, moeda: marketCurName(cur) });
+            marketHistAdd({ item: nome, qtd: got, pedido: want, preco: c.price, moeda: marketCurName(cur), total: got * c.price, erro: got > 0 ? undefined : 'o jogo não confirmou a compra' });
+            if (got < want) parou = true;   // alguém comprou antes: a próxima leitura vê o que sobrou
+            return got;
+        };
+        // 1) item em diamonds
+        const comprarItens = async () => {
+            for (const c of itens) {
+                if (parou || buys >= MARKET_FLIP_MAX_BUYS || c.price > buyMax) break;
+                if (c.buyable <= 0) continue;
+                if (marketDiamonds == null) { st.avisos.push('saldo de diamonds desconhecido'); return; }
+                const want = Math.min(c.buyable, Math.floor((marketDiamonds - marketKeepDiamonds()) / c.price));
+                if (want <= 0) return;
+                await comprar(r.kind, r.refId, c, want, 'DIAMONDS', r.name);
+            }
+        };
+        await comprarItens();
+        // 2) diamond em gold, só o que falta para o item barato que sobrou
+        const custoFalta = () => itens.filter(c => c.price <= buyMax).reduce((a, c) => a + c.buyable * c.price, 0);
+        if (!parou && diaMax > 0 && custoFalta() > 0 && buys < MARKET_FLIP_MAX_BUYS) {
+            const lucro = marketFlipProfit();
+            if (!(lucro > 0)) st.avisos.push('sem lucro (diamond × preço do item ≥ venda − 3%): não compro diamond');
+            else {
+                try { const sj = await gameApi(MARKET_SHOP_URL); marketNoteGold(sj?.gold); }
+                catch (err) { logEvent('mercado-ciclo-erro', { fase: 'gold', erro: String(err?.message || err), motivo }); }
+                let falta = Math.max(0, custoFalta() - Math.max(0, (marketDiamonds || 0) - marketKeepDiamonds()));
+                let comprou = 0;
+                for (const c of diamonds) {
+                    if (falta <= 0 || parou || buys >= MARKET_FLIP_MAX_BUYS || c.price > diaMax) break;
+                    if (marketGold == null) { st.avisos.push('gold desconhecido'); break; }
+                    const want = Math.min(c.buyable, falta, Math.floor((marketGold - marketKeepGold()) / c.price));
+                    if (want <= 0) { st.avisos.push('sem gold para diamond (reserva)'); break; }
+                    const got = await comprar('diamonds', c.refId, c, want, 'GOLD', 'Diamond');
+                    falta -= got; comprou += got;
+                }
+                if (!diamonds.length || diamonds[0].price > diaMax) st.avisos.push(`nenhum diamond por até ${fmtNumBR(diaMax)} gold`);
+                if (comprou > 0) await comprarItens();
+            }
+        }
+        // 3) anunciar o item da mochila, 1 unidade por anúncio
+        if (r.kind === 'item' && !(marketNextAt > Date.now() && parou)) {
+            try {
+                const dep = await gameApi(MARKET_DEPOT_URL);
+                const inv = Array.isArray(dep?.inventory) ? dep.inventory : [];
+                const it = inv.find(i => Number(i?.id ?? i?.itemId) === r.refId);
+                st.naMochila = marketFlipNum(it?.quantity);
+            } catch (err) { logEvent('mercado-ciclo-erro', { fase: 'mochila', erro: String(err?.message || err), motivo }); }
+            const n = st.naMochila == null ? 0 : Math.min(MARKET_FLIP_LIST_PER_SCAN, st.naMochila - marketFlipKeep());
+            for (let i = 0; i < n; i++) {
+                const body = { action: 'sell', kind: r.kind, refId: r.refId, quantity: 1, price: venda, currency: 'GOLD' };
+                let resp, erro = null;
+                try { resp = await gameApi(MARKET_ACTION_URL, { method: 'POST', body: JSON.stringify(body) }); }
+                catch (err) { erro = String(err?.message || err); }
+                if (!erro && resp && resp.ok === false) erro = String(resp.error || resp.message || 'o jogo recusou o anúncio');
+                if (erro) {
+                    logEvent('mercado-ciclo-erro', { fase: 'anuncio', item: r.name, preco: venda, erro, motivo });
+                    marketHistAdd({ item: r.name, qtd: 0, pedido: 1, preco: venda, moeda: 'gold', total: 0, venda: true, erro });
+                    st.avisos.push(`anúncio recusado: ${erro}`);
+                    if (marketIsLimit(erro)) marketNextAt = Date.now() + MARKET_BACKOFF_MS;
+                    break;
+                }
+                if (resp && resp.gold != null) marketNoteGold(resp.gold);
+                st.anuncios++;
+                if (st.meusAnuncios != null) st.meusAnuncios++;
+                logEvent('mercado-ciclo', { fase: 'anuncio', item: r.name, refId: r.refId, preco: venda, gold: marketGold, motivo, resposta: marketRespSummary(resp) });
+                marketHistAdd({ item: r.name, qtd: 1, pedido: 1, preco: venda, moeda: 'gold', total: venda, venda: true });
+            }
+            if (st.naMochila != null) st.naMochila = Math.max(0, st.naMochila - st.anuncios);
+        }
+        if (st.menorVenda != null && st.menorVenda < venda) st.avisos.push(`tem ${st.item} anunciado mais barato (${fmtNumBR(st.menorVenda)} gold)`);
+        logEvent('mercado-ciclo', { fase: 'fim', item: r.name, motivo, resumo: marketFlipSummary(st), menorItem: st.menorItem, menorDiamond: st.menorDiamond, menorVenda: st.menorVenda, naMochila: st.naMochila, meusAnuncios: st.meusAnuncios, gold: marketGold, diamonds: marketDiamonds });
+        if (st.compras.length || st.anuncios) marketFlipAlert(st);
+        return st;
+    }
+    function marketFlipAlert(st) {
+        const who = playerName();
+        const mention = cfg.mentionUserId ? `<@${cfg.mentionUserId}> ` : '';
+        const linhas = st.compras.map(c => c.qtd > 0 ? `Comprou ${fmtNumBR(c.qtd)} ${c.item} × ${fmtNumBR(c.preco)} ${c.moeda}` : `Falhou: ${c.item} a ${fmtNumBR(c.preco)} ${c.moeda} · ${c.erro || 'o jogo não confirmou'}`);
+        if (st.anuncios) linhas.push(`Anunciou ${st.anuncios} ${st.item} a ${fmtNumBR(marketFlipSellPrice())} gold cada`);
+        for (const a of st.avisos) linhas.push(`⚠ ${a}`);
+        postWebhook('alert', {
+            content: `${mention}🔁 ${who ? `**${who}**` : 'Sua conta'} · revenda de **${st.item}**: ${marketFlipSummary(st)}`,
+            username: 'Poke Idle World',
+            embeds: [{
+                title: 'Mercado Global: revenda em ciclo',
+                description: (who ? `Conta: ${who}\n` : '') + linhas.join('\n')
+                    + (st.naMochila != null ? `\nNa mochila: ${fmtNumBR(st.naMochila)}` : '') + (st.meusAnuncios != null ? ` · anunciados: ${fmtNumBR(st.meusAnuncios)}` : '')
+                    + (marketGold != null ? `\nGold: ${fmtNumBR(marketGold)}` : '') + (marketDiamonds != null ? ` · Diamonds: ${fmtNumBR(marketDiamonds)}` : '')
+                    + `\nEm ${new Date().toLocaleString('pt-BR')}`,
+                color: st.compras.some(c => !(c.qtd > 0)) ? 0xfee75c : 0x57f287,
+            }],
+        }, { evento: 'mercado-ciclo', item: st.item });
+    }
+    function marketFlipStatus(d) {
+        d = d || cfg;
+        if (!d.marketFlipEnabled) return 'desligado';
+        if (!marketFlipReady(d)) return 'preencha item, preço de compra (diamonds) e preço de venda (gold)';
+        const p = [];
+        if (!cfg.marketFlipEnabled) p.push('liga ao salvar');
+        const lucro = marketFlipProfit(d);
+        if (lucro != null) p.push(lucro > 0 ? `lucro ~${fmtNumBR(lucro)} gold por unidade` : '⚠ sem lucro com esses preços (não compra diamond)');
+        else p.push('sem preço de diamond: só gasta os diamonds que já tem');
+        const st = marketFlipLast;
+        if (st) {
+            p.push(`${marketHora(st.at)}: ${marketFlipSummary(st)}`);
+            const info = [];
+            if (st.menorItem != null) info.push(`item a ${fmtNumBR(st.menorItem)} 💎`);
+            if (st.menorDiamond != null) info.push(`diamond a ${fmtNumBR(st.menorDiamond)} gold`);
+            if (st.naMochila != null) info.push(`${fmtNumBR(st.naMochila)} na mochila`);
+            if (st.meusAnuncios != null) info.push(`${fmtNumBR(st.meusAnuncios)} anunciados`);
+            if (info.length) p.push(info.join(', '));
+        } else p.push('ainda não rodou');
+        return p.join(' · ');
+    }
 
     function marketAlert(compras) {
         const who = playerName();
@@ -1488,15 +1704,15 @@
     }
 
     function marketTick() {
-        if (!marketOn() || marketRunning) return;
-        if (!marketPending().length) return;
+        if (marketRunning) return;
+        if (!(marketOn() && marketPending().length) && !marketFlipOn()) return;   // v3.69.0: o ciclo de revenda também lê
         if (Date.now() < marketNextAt) return;
         marketScan('relógio');
     }
     // Botão "Conferir agora": lê e compra na hora (vale com o módulo desligado, para testar a lista salva).
     function marketNow() {
-        if (!marketList().length) return Promise.resolve({ ok: false, msg: 'lista vazia: salve pelo menos uma linha "quantidade item preço gold"' });
-        if (!marketPending().length) return Promise.resolve({ ok: false, msg: 'todos os pedidos já foram comprados (Zerar contagem para comprar de novo)' });
+        if (!marketList().length && !marketFlipOn()) return Promise.resolve({ ok: false, msg: 'lista vazia: salve pelo menos uma linha "quantidade item preço gold" (ou ligue a revenda em ciclo)' });
+        if (!marketPending().length && !marketFlipOn()) return Promise.resolve({ ok: false, msg: 'todos os pedidos já foram comprados (Zerar contagem para comprar de novo)' });
         marketNextAt = 0;
         return marketScan('botão');
     }
@@ -1657,6 +1873,7 @@
         if (typeof guildKeepsItem === 'function' && guildKeepsItem(id)) return 'tributo da guild';      // v3.31.0
         if (typeof farmKeepsItem === 'function' && farmKeepsItem(id)) return 'lista de farm';           // v3.33.0
         if (typeof marketKeepsItem === 'function' && marketKeepsItem(id)) return 'pedido do Mercado Global';   // v3.53.0
+        if (typeof marketFlipKeepsItem === 'function' && marketFlipKeepsItem(id)) return 'revenda em ciclo do Mercado';   // v3.69.0
         if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) return 'token do Auto Boss';      // v3.43.1
         if (typeof invKeepsItem === 'function' && invKeepsItem(id)) return 'Rocket Plans (invasão)';    // v3.50.0
         if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) return 'chave de Dungeon';           // v3.68.0
@@ -6642,6 +6859,7 @@
         if (typeof guildKeepsItem === 'function' && guildKeepsItem(id)) return 'tributo da guild';
         if (typeof farmKeepsItem === 'function' && farmKeepsItem(id)) return 'lista de farm';
         if (typeof marketKeepsItem === 'function' && marketKeepsItem(id) && !(typeof marketFamilyOn === 'function' && marketFamilyOn())) return 'pedido do Mercado Global';   // v3.53.0 (v3.59.0: com marketToFamily vai para a família)
+        if (typeof marketFlipKeepsItem === 'function' && marketFlipKeepsItem(id)) return 'revenda em ciclo do Mercado';   // v3.69.0
         if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) return 'token do Auto Boss';
         if (typeof invKeepsItem === 'function' && invKeepsItem(id)) return 'Rocket Plans (o jogo não deixa guardar)';   // v3.50.0
         if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) return 'chave de Dungeon (o auto dungeon usa)';   // v3.68.0
@@ -6729,6 +6947,7 @@
                     if (typeof guildKeepsItem === 'function' && guildKeepsItem(id)) continue;
                     if (typeof farmKeepsItem === 'function' && farmKeepsItem(id)) continue;
                     if (typeof marketKeepsItem === 'function' && marketKeepsItem(id) && !(typeof marketFamilyOn === 'function' && marketFamilyOn())) continue;   // v3.53.0: item comprado no Mercado Global fica (v3.59.0: com marketToFamily vai para a família)
+                    if (typeof marketFlipKeepsItem === 'function' && marketFlipKeepsItem(id)) continue;   // v3.69.0: item da revenda em ciclo fica para anunciar
                     if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) continue;   // v3.43.1: token do Auto Boss pendente
                     if (typeof invKeepsItem === 'function' && invKeepsItem(id)) continue;     // v3.50.0: Rocket Plans (não vendem nem vão para a família)
                     if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) continue;       // v3.68.0: chave de Dungeon (o auto dungeon tira da família)
@@ -11725,8 +11944,8 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
                 return 'on';
             }
             case 'mercado': {   // v3.53.1
-                if (!d.marketEnabled) return 'off';
-                if (!marketList(d).length || !temAlertas) return 'warn';   // ligado sem pedido, ou sem canal para o aviso da compra
+                if (!d.marketEnabled && !d.marketFlipEnabled) return 'off';
+                if ((d.marketEnabled && !marketList(d).length) || (d.marketFlipEnabled && !marketFlipReady(d)) || !temAlertas) return 'warn';   // v3.69.0: revenda sem preço   // ligado sem pedido, ou sem canal para o aviso da compra
                 return 'on';
             }
             case 'treino': {
@@ -11793,7 +12012,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             `Avisos: ${d.notifyEveryCapture ? 'toda captura' : (d.watchList && d.watchList.length ? `lista (${d.watchList.length})` : 'todas')}${d.notifyShiny ? ' + shiny' : ''}${d.lockNotified ? ' + 🔒' : ''}${d.familyNotified ? ' + 📦' : ''}`,
             `Bolas: ${!((Number(d.ballsMin) || 0) > 0 || d.autoBuy) ? 'desligado' : `${d.ballsWatch && d.ballsWatch !== 'auto' ? ballName(Number(d.ballsWatch)) : 'em uso'} < ${Number(d.ballsMin) || (d.autoBuy ? 1 : 0)}${d.autoBuy ? ' + compra' : ''}`}${supplyOn(d) ? ` · refil: ${supplySlots(d).map(s => `${s.name} < ${s.min}`).join(', ')}` : ''}${d.healJoyEnabled ? ' · Joy' : ''}${d.cityIdleEnabled ? ` · volta da cidade ${Number(d.cityIdleMin) || IDLE_MIN_DEFAULT} min${idleDefaultSlug(d) ? ` (padrão ${idleDefaultSlug(d)})` : ''}` : ''}`,
             `Venda: ${[d.sellEnabled ? (d.sellRule ? `drops comuns até ${sellRuleMaxPrice(d) ? `${fmtNum(sellRuleMaxPrice(d))} gold` : 'qualquer preço'}${Object.keys(d.sellItems || {}).length ? ` + ${Object.keys(d.sellItems || {}).length} marcados` : ''}` : `${Object.keys(d.sellItems || {}).length} drops marcados`) : '', d.pokeSellEnabled ? `Pokémon (${TIERS.filter(t => pokeSellLimit(d, t.key) > 0).length} raridades${pokeSellKeepQ(d) ? `, guarda ≥ ${pokeSellKeepQ(d)}` : ''})` : '', depositWanted(d) ? 'guardar' : ''].filter(Boolean).join(' + ') || 'desligada'} · viagem ${d.tripEveryMin}${d.tripEveryMaxMin > d.tripEveryMin ? `–${d.tripEveryMaxMin}` : ''} min`,
-            `Mercado: ${d.marketEnabled ? (marketList(d).length ? `${marketList(d).filter(marketEntryDone).length}/${marketList(d).length} pedidos, a cada ${marketEveryRange(d).min}${marketEveryRange(d).max > marketEveryRange(d).min ? `–${marketEveryRange(d).max}` : ''} min${marketKeepGold(d) ? `, reserva ${marketKeepGold(d).toLocaleString('pt-BR')} gold` : ''}${marketKeepDiamonds(d) ? `, reserva ${marketKeepDiamonds(d)} diamonds` : ''}${d.marketToFamily ? ', comprado → família' : ''}` : 'sem pedido') : 'desligado'}`,
+            `Mercado: ${d.marketEnabled ? (marketList(d).length ? `${marketList(d).filter(marketEntryDone).length}/${marketList(d).length} pedidos, a cada ${marketEveryRange(d).min}${marketEveryRange(d).max > marketEveryRange(d).min ? `–${marketEveryRange(d).max}` : ''} min${marketKeepGold(d) ? `, reserva ${marketKeepGold(d).toLocaleString('pt-BR')} gold` : ''}${marketKeepDiamonds(d) ? `, reserva ${marketKeepDiamonds(d)} diamonds` : ''}${d.marketToFamily ? ', comprado → família' : ''}` : 'sem pedido') : 'desligado'}${d.marketFlipEnabled ? ` · revenda ${marketFlipReady(d) ? `de ${d.marketFlipItem}` : 'incompleta'}` : ''}`,
             `Treino: ${[d.routeEnabled && rota.length ? (st >= rota.length ? 'rota concluída' : `rota${cfg.routeName ? ` "${cfg.routeName}"` : ''} ${st + 1}/${rota.length}`) : ((Number(d.levelAlertAt) || 0) ? `nível ${d.levelAlertAt}${d.levelSwap ? ' + troca' : ''}` : ''), d.dailyEnabled ? (d.dailyAuto ? `daily sozinha (${dailyAreas(d).join('+')})` : 'daily') : '', d.giftEnabled ? 'gift' : '', d.evolveEnabled ? 'evolução' : '', d.slotEnabled ? 'slot machine' : ''].filter(Boolean).join(' + ') || 'desligado'}`,
             `Profissão: ${[d.catchRouteEnabled ? `rota de captura (${(Array.isArray(d.catchRouteAreas) && d.catchRouteAreas.length ? d.catchRouteAreas : ['kanto']).join('+')}${Number(d.catchRouteMaxLevel) ? ` até lv ${d.catchRouteMaxLevel}` : ''}${d.catchRouteAuto ? ', bola auto' : ''})` : '', d.clanEnabled ? `clã ${clanName(d.clanKey)}${d.clanRoute ? ' + caça' : ''}` : '', profOn(d) ? `profissão ${[d.profRankupEnabled ? 'rank up' : '', d.profRoute ? 'caça' : ''].filter(Boolean).join(' + ')}` : ''].filter(Boolean).join(' + ') || 'desligada'}`,
             `Breeding: ${d.breedEnabled ? `${breedActiveLines(d).length} ${breedActiveLines(d).length === 1 ? 'linhagem' : 'linhagens'}${d.breedDouble ? ' + dobrar' : ''}${d.breedFoodBreed ? ' + cria comida' : ''}` : 'desligado'}`,
@@ -12160,6 +12379,14 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                             <button type="button" class="dn-btn dn-btn--ghost dn-btn--sm" id="pg-dn-market-hist-clear" title="Apaga a lista de últimas compras deste painel (o log do script continua).">Limpar últimas compras</button>
                         </div>
                         <p class="dn-help">Uma linha por pedido: <b>quantidade item preço gold</b> ou <b>quantidade item preço diamantes</b> (ex.: <b>1 Poke Ball 300 gold</b>, <b>5 Rare Candy 40 diamantes</b>). A moeda no fim é obrigatória; o preço é por unidade (<b>5.000</b>, <b>5k</b> e <b>1,5m</b> valem) e o nome é o do jogo (ex.: Rare Candy, Ultra Ball). O intervalo é sorteado entre os dois valores a cada leitura (máximo 0 = fixo). A cada leitura o script compra o anúncio mais barato dentro do preço, na moeda do pedido (nunca o próprio anúncio), até fechar a quantidade; o comprado fica salvo e sobrevive à recarga. Não precisa de viagem: o jogo deixa comprar no Mercado Global durante a hunt (só VIP). Os itens da lista ficam fora da venda de drops e do guardar na cidade. Avisos no canal de Alertas.</p>
+                    </div>
+                    <div class="dn-section">
+                        <h3>🔁 Revenda em ciclo <span class="spacer"></span><label class="dn-toggle"><input id="pg-dn-flip" type="checkbox"><span class="sw"></span>Ligar</label></h3>
+                        <div class="dn-inline">Item <input id="pg-dn-flip-item" class="dn-input" type="text" placeholder="Bronze Boss Token" spellcheck="false"></div>
+                        <div class="dn-inline">Comprar por até <input id="pg-dn-flip-buy" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="1"> diamonds · anunciar por <input id="pg-dn-flip-sell" class="dn-input" type="text" placeholder="109.999.999" spellcheck="false"> gold</div>
+                        <div class="dn-inline">Comprar diamond por até <input id="pg-dn-flip-dia" class="dn-input" type="text" placeholder="7.000.000" spellcheck="false"> gold · deixar <input id="pg-dn-flip-keep" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="0"> na mochila</div>
+                        <div class="dn-status"><span>🔁</span><span id="pg-dn-flip-status"></span></div>
+                        <p class="dn-help">A cada leitura do mercado (mesmo intervalo dos pedidos acima): 1) compra o item em diamonds por até o preço; 2) se ainda tem item barato e acabou o diamond, compra diamond com gold por até o preço (só o que falta, e só se o ciclo dá lucro: diamond × preço do item menor que a venda menos 3% de taxa); 3) anuncia o item da mochila pelo preço de venda, 1 unidade por anúncio (até 5 por leitura). O gold da venda entra quando alguém compra e a leitura seguinte usa. As reservas de gold e diamonds acima valem. Preços em gold aceitam 109.999.999, 110m, 7k. O item do ciclo não é vendido no NPC nem guardado na família. Avisos no canal de Alertas.</p>
                     </div>
                 </section>
                 <section class="dn-pane" data-pane="farm" hidden>
@@ -12532,6 +12759,12 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 marketKeepGold: Math.max(0, parseInt($('#pg-dn-market-keep').value, 10) || 0),
                 marketKeepDiamonds: Math.max(0, parseInt($('#pg-dn-market-keep-dia').value, 10) || 0),
                 marketToFamily: $('#pg-dn-market-family').checked,   // v3.59.0
+                marketFlipEnabled: $('#pg-dn-flip').checked,   // v3.69.0
+                marketFlipItem: $('#pg-dn-flip-item').value.trim(),
+                marketFlipBuyMax: Math.max(0, parseInt($('#pg-dn-flip-buy').value, 10) || 0),
+                marketFlipSellPrice: marketParsePrice($('#pg-dn-flip-sell').value),
+                marketFlipDiamondMax: marketParsePrice($('#pg-dn-flip-dia').value),
+                marketFlipKeep: Math.max(0, parseInt($('#pg-dn-flip-keep').value, 10) || 0),
                 mentionUserId: $('#pg-dn-mention').value.trim(),
                 cooldownSeconds: Math.max(0, parseInt($('#pg-dn-cooldown').value, 10) || 0),
                 debug: $('#pg-dn-debug').checked,
@@ -12661,11 +12894,12 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const hist = marketHistory();
             const quando = (ts) => new Date(ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
             $('#pg-dn-market-hist').innerHTML = hist.length ? hist.map(h => h.qtd > 0
-                ? `<li class="done"><span class="m">✔</span><span>${escHtml(quando(h.at))} · ${fmtNum(h.qtd)} ${escHtml(h.item)} × ${fmtNum(h.preco)} ${escHtml(h.moeda)} = ${fmtNum(h.total)}</span>${h.pedido > h.qtd ? `<span class="hint">${escHtml(`pedi ${fmtNum(h.pedido)}, o jogo confirmou ${fmtNum(h.qtd)}`)}</span>` : ''}</li>`
-                : `<li class="bad"><span class="m">✖</span><span>${escHtml(quando(h.at))} · ${fmtNum(h.pedido || 0)} ${escHtml(h.item)} a ${fmtNum(h.preco)} ${escHtml(h.moeda)}</span><span class="hint">${escHtml(h.erro || 'falhou')}</span></li>`).join('')
+                ? `<li class="done"><span class="m">${h.venda ? '📤' : '✔'}</span><span>${escHtml(quando(h.at))} · ${h.venda ? 'anunciou ' : ''}${fmtNum(h.qtd)} ${escHtml(h.item)} × ${fmtNum(h.preco)} ${escHtml(h.moeda)} = ${fmtNum(h.total)}</span>${h.pedido > h.qtd ? `<span class="hint">${escHtml(`pedi ${fmtNum(h.pedido)}, o jogo confirmou ${fmtNum(h.qtd)}`)}</span>` : ''}</li>`
+                : `<li class="bad"><span class="m">✖</span><span>${escHtml(quando(h.at))} · ${h.venda ? 'anúncio ' : ''}${fmtNum(h.pedido || 0)} ${escHtml(h.item)} a ${fmtNum(h.preco)} ${escHtml(h.moeda)}</span><span class="hint">${escHtml(h.erro || 'falhou')}</span></li>`).join('')
                 : '<li class="done"><span class="m">·</span><span>nenhuma compra ainda neste painel</span></li>';
             $('#pg-dn-market-hist-sum').textContent = hist.length ? `(${hist.filter(h => h.qtd > 0).length} feita(s), ${hist.filter(h => !(h.qtd > 0)).length} falha(s); últimas ${MARKET_HIST_MAX})` : '';
             const salvo = JSON.stringify(list.map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])) === JSON.stringify(marketList().map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)]));
+            $('#pg-dn-flip-status').textContent = marketFlipStatus(d);   // v3.69.0
             $('#pg-dn-market-status').textContent = `${marketStatus(d)}${!salvo ? ' · (lista alterada: salve)' : ''}${ruins.length ? ` · ${ruins.length} linha(s) inválida(s)` : ''}`;
         }
         onMarketChange = () => { if (!panel.hidden) renderMarket(); };
@@ -13595,6 +13829,12 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-market-keep').value = Number(cfg.marketKeepGold) || 0;
             $('#pg-dn-market-keep-dia').value = Number(cfg.marketKeepDiamonds) || 0;
             $('#pg-dn-market-family').checked = cfg.marketToFamily !== false;   // v3.59.0
+            $('#pg-dn-flip').checked = Boolean(cfg.marketFlipEnabled);   // v3.69.0
+            $('#pg-dn-flip-item').value = cfg.marketFlipItem || '';
+            $('#pg-dn-flip-buy').value = Number(cfg.marketFlipBuyMax) || '';
+            $('#pg-dn-flip-sell').value = Number(cfg.marketFlipSellPrice) ? fmtNumBR(cfg.marketFlipSellPrice) : '';
+            $('#pg-dn-flip-dia').value = Number(cfg.marketFlipDiamondMax) ? fmtNumBR(cfg.marketFlipDiamondMax) : '';
+            $('#pg-dn-flip-keep').value = Number(cfg.marketFlipKeep) || 0;
             $('#pg-dn-sell').checked = Boolean(cfg.sellEnabled);
             $('#pg-dn-sell-rule').checked = Boolean(cfg.sellRule);
             $('#pg-dn-sell-rule-max').value = sellRuleMaxPrice(cfg);
@@ -13792,7 +14032,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const ligouGuild = guildRouteOn(draft) && !guildRouteOn(cfg);
             const ligouFarm = draft.farmEnabled && !cfg.farmEnabled;
             const farmAntes = JSON.stringify([cfg.farmEnabled, farmList(cfg).map(e => [e.item, farmQty(e), e.hunt])]);
-            const marketAntes = JSON.stringify([cfg.marketEnabled, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])]);   // v3.53.0
+            const marketAntes = JSON.stringify([cfg.marketEnabled, cfg.marketFlipEnabled, cfg.marketFlipItem, cfg.marketFlipBuyMax, cfg.marketFlipSellPrice, cfg.marketFlipDiamondMax, cfg.marketFlipKeep, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])]);   // v3.53.0
             const clanAntes = JSON.stringify([cfg.clanEnabled, cfg.clanRoute, cfg.clanKey]);
             const profAntes = JSON.stringify([cfg.profRankupEnabled, cfg.profRoute, cfg.profFromDepot, cfg.profFromFamily]);   // v3.52.0
             const ligouProf = draft.profRoute && !cfg.profRoute;
@@ -13850,7 +14090,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 if (!guildRouteOn() && guildTarget) guildReturn('rota da guild desligada');
                 if (guildOn()) setTimeout(() => guildRequest('salvar'), 500);
             }
-            if (JSON.stringify([cfg.marketEnabled, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])]) !== marketAntes) { marketRearm(); if (marketOn()) setTimeout(() => marketTick(), 500); }   // v3.53.0: mercado mudou: lê já
+            if (JSON.stringify([cfg.marketEnabled, cfg.marketFlipEnabled, cfg.marketFlipItem, cfg.marketFlipBuyMax, cfg.marketFlipSellPrice, cfg.marketFlipDiamondMax, cfg.marketFlipKeep, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])]) !== marketAntes) { marketRearm(); if (marketOn() || marketFlipOn()) setTimeout(() => marketTick(), 500); }   // v3.53.0: mercado mudou: lê já
             if (JSON.stringify([cfg.farmEnabled, farmList(cfg).map(e => [e.item, farmQty(e), e.hunt])]) !== farmAntes) { // farm mudou: esquece pulos e replaneja já
                 farmReset();
                 if (!farmOn() && (farmTarget || farmFrom)) farmReturn('farm desligado');
@@ -14194,7 +14434,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     setInterval(farmTick, FARM_TICK_MS);
     if (cfg.farmEnabled) setTimeout(farmTick, 9000);   // v3.33.0: farm por lista logo após a carga (depois do socket/retomada da recarga)
     setInterval(marketTick, MARKET_TICK_MS);   // v3.53.0: Mercado Global (leitura no intervalo do painel)
-    if (marketOn()) setTimeout(marketTick, 8000);
+    if (marketOn() || marketFlipOn()) setTimeout(marketTick, 8000);
     setTimeout(fishSniff, 12000);   // v3.31.1: lê a janela de pesca uma vez (REST) para confirmar o formato no log
     setTimeout(humanSniff, 15000);  // v3.40.0: lê o prazo da verificação humana uma vez (REST) para confirmar o formato no log
     setInterval(humanWatchTick, HUMAN_WATCH_MS);   // v3.40.0: janela "Confirme que você é humano" / widget do Turnstile aberto
