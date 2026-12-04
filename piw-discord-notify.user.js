@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.70.0
+// @version      3.70.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.70.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.70.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -25,7 +25,7 @@
         webhookAlerts: '',      // canal para alertas: shiny na fila, estoque, quedas... (opcional)
         webhookLevel: '',       // canal para alertas de nível (vazio: NÃO envia)
         webhookHuman: '',       // v3.41.0: canal para a verificação humana / captcha (vazio: cai em Alertas)
-        webhookBuy: '',         // v3.70.0: canal só das compras (bolas, refil, Mercado Global, revenda) — vazio: cai em Alertas
+        webhookBuy: '',         // v3.70.0: canal só das compras no Mercado Global (pedidos e revenda em ciclo; v3.70.1: bolas e refil voltaram para Alertas) — vazio: cai em Alertas
         watchList: [],          // nomes em minúsculas, ex.: ['dratini', 'larvitar']
         notifyEveryCapture: false,
         notifyShiny: true,
@@ -1044,7 +1044,7 @@
         logEvent('compra', { ballId: id, qtyAntes: qty, pedido: cfg.autoBuyQty, comprado: r.bought, gasto: r.spent, gold: r.gold, motivo: r.motivo });
         const goldTxt = r.gold != null ? `\nGold agora: ${Number(r.gold).toLocaleString('pt-BR')}` : '';
         if (r.bought > 0) {
-            postWebhook('buy', {
+            postWebhook('alert', {
                 content: `${mention}🛒 ${who ? `**${who}**` : 'Sua conta'} comprou **${r.bought} ${ballName(id)}** (estava com ${qty})${r.ok ? '' : ' — compra parcial'}`,
                 username: 'Poke Idle World',
                 embeds: [{
@@ -1054,7 +1054,7 @@
                 }],
             }, { evento: 'compra', ballId: id, bought: r.bought });
         } else {
-            postWebhook('buy', {
+            postWebhook('alert', {
                 content: `${mention}⚠️ ${who ? `**${who}**` : 'Sua conta'} está com pouca **${ballName(id)}** (${qty}) e a compra automática falhou`,
                 username: 'Poke Idle World',
                 embeds: [{
@@ -1186,7 +1186,7 @@
         const linhas = compras.map(c => c.comprado > 0
             ? `${c.name}: +${c.comprado} (tinha ${c.have}) · ${Number(c.gasto).toLocaleString('pt-BR')} gold${c.ok ? '' : ` · parcial: ${c.motivo}`}`
             : `${c.name}: falhou (tinha ${c.have}, limite ${c.min}) · ${c.motivo || 'motivo desconhecido'}`);
-        postWebhook('buy', {
+        postWebhook('alert', {
             content: `${mention}${algum ? '🧪' : '⚠️'} ${who ? `**${who}**` : 'Sua conta'} ${algum ? `repôs ${compras.filter(c => c.comprado > 0).map(c => `**${c.comprado} ${c.name}**`).join(' e ')}` : `está com pouca ${compras.map(c => `**${c.name}**`).join(' e ')} e a compra falhou`}`,
             username: 'Poke Idle World',
             embeds: [{
@@ -7518,8 +7518,8 @@
     //   alert   -> webhookAlerts (vazio: NÃO envia)
     //   level   -> webhookLevel  (vazio: NÃO envia)
     //   human   -> webhookHuman  (vazio: webhookAlerts; vazio: NÃO envia) — v3.41.0, pedido do usuário (canal só do captcha)
-    //   buy     -> webhookBuy    (vazio: webhookAlerts; vazio: NÃO envia) — v3.70.0, pedido do usuário (canal só das compras:
-    //              bolas, refil de poções, Mercado Global e revenda em ciclo; o alerta de estoque baixo segue em Alertas)
+    //   buy     -> webhookBuy    (vazio: webhookAlerts; vazio: NÃO envia) — v3.70.0, pedido do usuário (canal só das compras no
+    //              Mercado Global: pedidos e revenda em ciclo; v3.70.1: bolas, refil e estoque baixo ficam em Alertas)
     // Desde a v3.5.1 (a pedido do usuário) alertas e nível NÃO caem no principal: com o canal vazio o
     // evento é só registrado no log. Shiny é uma captura, por isso continua caindo em Capturas.
     const WEBHOOK_KINDS = {
@@ -12072,7 +12072,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
                             ${hookInput('hook-alerts', 'Estoque, compra, venda e troca de hunt. Vazio = esses avisos NÃO são enviados.')}
                             ${hookInput('hook-level', 'Nível atingido e troca de líder. Vazio = esses avisos NÃO são enviados.')}
                             ${hookInput('hook-human', 'Verificação humana (captcha da Cloudflare) pendente e resolvida. Vazio = vai para Alertas.')}
-                        ${hookInput('hook-buy', 'Só as compras: bolas, refil de poções, Mercado Global e revenda em ciclo. Vazio = vão para Alertas.')}
+                        ${hookInput('hook-buy', 'Só as compras no Mercado Global (pedidos e revenda em ciclo). Vazio = vão para Alertas.')}
                         </div>
                     </div>
                     <div class="dn-section">
@@ -14182,7 +14182,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 canais.push('compras');
                 postWebhook('buy', {
                     username: 'Poke Idle World',
-                    embeds: [{ title: 'Teste: canal de compras', description: 'Aqui chegarão as compras: bolas, refil de poções e revives, Mercado Global e a revenda em ciclo.', color: 0x57f287 }],
+                    embeds: [{ title: 'Teste: canal de compras', description: 'Aqui chegarão as compras no Mercado Global: os pedidos e a revenda em ciclo.', color: 0x57f287 }],
                 }, { test: true });
             }
             renderChannels(); renderState();
