@@ -36,7 +36,7 @@ const { loadSupplyModule, assert } = require('./harness');
         });
         const r = await api.supplyCityWork();
         assert(r.ok && state.buys.length === 1 && state.buys[0].kind === 'item' && state.buys[0].id === 201 && state.buys[0].qty === 200, 'comprou só a poção: ' + JSON.stringify(state.buys));
-        assert(state.hooks.length === 1 && state.hooks[0].kind === 'alert' && /repôs \*\*200 Great Potion\*\*/.test(state.hooks[0].content), 'aviso: ' + (state.hooks[0] || {}).content);
+        assert(state.hooks.length === 1 && state.hooks[0].kind === 'buy' && /repôs \*\*200 Great Potion\*\*/.test(state.hooks[0].content), 'aviso: ' + (state.hooks[0] || {}).content);
         assert(state.sent.some(m => m.type === 'inv-get'), 'relê a mochila depois');
         assert(state.logs.some(([k, d]) => k === 'refil' && d.pelaRest), 'log refil');
     }

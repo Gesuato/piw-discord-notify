@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.69.0
+// @version      3.70.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.69.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.70.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -25,6 +25,7 @@
         webhookAlerts: '',      // canal para alertas: shiny na fila, estoque, quedas... (opcional)
         webhookLevel: '',       // canal para alertas de nível (vazio: NÃO envia)
         webhookHuman: '',       // v3.41.0: canal para a verificação humana / captcha (vazio: cai em Alertas)
+        webhookBuy: '',         // v3.70.0: canal só das compras (bolas, refil, Mercado Global, revenda) — vazio: cai em Alertas
         watchList: [],          // nomes em minúsculas, ex.: ['dratini', 'larvitar']
         notifyEveryCapture: false,
         notifyShiny: true,
@@ -1043,7 +1044,7 @@
         logEvent('compra', { ballId: id, qtyAntes: qty, pedido: cfg.autoBuyQty, comprado: r.bought, gasto: r.spent, gold: r.gold, motivo: r.motivo });
         const goldTxt = r.gold != null ? `\nGold agora: ${Number(r.gold).toLocaleString('pt-BR')}` : '';
         if (r.bought > 0) {
-            postWebhook('alert', {
+            postWebhook('buy', {
                 content: `${mention}🛒 ${who ? `**${who}**` : 'Sua conta'} comprou **${r.bought} ${ballName(id)}** (estava com ${qty})${r.ok ? '' : ' — compra parcial'}`,
                 username: 'Poke Idle World',
                 embeds: [{
@@ -1053,7 +1054,7 @@
                 }],
             }, { evento: 'compra', ballId: id, bought: r.bought });
         } else {
-            postWebhook('alert', {
+            postWebhook('buy', {
                 content: `${mention}⚠️ ${who ? `**${who}**` : 'Sua conta'} está com pouca **${ballName(id)}** (${qty}) e a compra automática falhou`,
                 username: 'Poke Idle World',
                 embeds: [{
@@ -1185,7 +1186,7 @@
         const linhas = compras.map(c => c.comprado > 0
             ? `${c.name}: +${c.comprado} (tinha ${c.have}) · ${Number(c.gasto).toLocaleString('pt-BR')} gold${c.ok ? '' : ` · parcial: ${c.motivo}`}`
             : `${c.name}: falhou (tinha ${c.have}, limite ${c.min}) · ${c.motivo || 'motivo desconhecido'}`);
-        postWebhook('alert', {
+        postWebhook('buy', {
             content: `${mention}${algum ? '🧪' : '⚠️'} ${who ? `**${who}**` : 'Sua conta'} ${algum ? `repôs ${compras.filter(c => c.comprado > 0).map(c => `**${c.comprado} ${c.name}**`).join(' e ')}` : `está com pouca ${compras.map(c => `**${c.name}**`).join(' e ')} e a compra falhou`}`,
             username: 'Poke Idle World',
             embeds: [{
@@ -1650,7 +1651,7 @@
         const linhas = st.compras.map(c => c.qtd > 0 ? `Comprou ${fmtNumBR(c.qtd)} ${c.item} × ${fmtNumBR(c.preco)} ${c.moeda}` : `Falhou: ${c.item} a ${fmtNumBR(c.preco)} ${c.moeda} · ${c.erro || 'o jogo não confirmou'}`);
         if (st.anuncios) linhas.push(`Anunciou ${st.anuncios} ${st.item} a ${fmtNumBR(marketFlipSellPrice())} gold cada`);
         for (const a of st.avisos) linhas.push(`⚠ ${a}`);
-        postWebhook('alert', {
+        postWebhook('buy', {
             content: `${mention}🔁 ${who ? `**${who}**` : 'Sua conta'} · revenda de **${st.item}**: ${marketFlipSummary(st)}`,
             username: 'Poke Idle World',
             embeds: [{
@@ -1692,7 +1693,7 @@
         const linhas = compras.map(c => c.qtd > 0
             ? `${c.item}: ${fmtNumBR(c.qtd)} × ${fmtNumBR(c.preco)} ${c.moeda} = ${fmtNumBR(c.qtd * c.preco)}${c.feito ? ' · pedido concluído ✔' : ''}`
             : `${c.item}: falhou a ${fmtNumBR(c.preco)} ${c.moeda} · ${c.erro || 'o jogo não confirmou'}`);
-        postWebhook('alert', {
+        postWebhook('buy', {
             content: `${mention}${ok.length ? '🌐' : '⚠️'} ${who ? `**${who}**` : 'Sua conta'} ${ok.length ? `comprou no Mercado Global ${ok.map(c => `**${fmtNumBR(c.qtd)} ${c.item}**`).join(' e ')}` : `não conseguiu comprar no Mercado Global ${ruins.map(c => `**${c.item}**`).join(' e ')}`}`,
             username: 'Poke Idle World',
             embeds: [{
@@ -7517,6 +7518,8 @@
     //   alert   -> webhookAlerts (vazio: NÃO envia)
     //   level   -> webhookLevel  (vazio: NÃO envia)
     //   human   -> webhookHuman  (vazio: webhookAlerts; vazio: NÃO envia) — v3.41.0, pedido do usuário (canal só do captcha)
+    //   buy     -> webhookBuy    (vazio: webhookAlerts; vazio: NÃO envia) — v3.70.0, pedido do usuário (canal só das compras:
+    //              bolas, refil de poções, Mercado Global e revenda em ciclo; o alerta de estoque baixo segue em Alertas)
     // Desde a v3.5.1 (a pedido do usuário) alertas e nível NÃO caem no principal: com o canal vazio o
     // evento é só registrado no log. Shiny é uma captura, por isso continua caindo em Capturas.
     const WEBHOOK_KINDS = {
@@ -7525,6 +7528,7 @@
         alert: { key: 'webhookAlerts', label: 'alertas' },
         level: { key: 'webhookLevel', label: 'nível' },
         human: { key: 'webhookHuman', label: 'captcha', fallback: 'webhookAlerts' },
+        buy: { key: 'webhookBuy', label: 'compras', fallback: 'webhookAlerts' },
     };
     function webhookFor(kind) {
         const k = WEBHOOK_KINDS[kind] || WEBHOOK_KINDS.capture;
@@ -11945,7 +11949,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             }
             case 'mercado': {   // v3.53.1
                 if (!d.marketEnabled && !d.marketFlipEnabled) return 'off';
-                if ((d.marketEnabled && !marketList(d).length) || (d.marketFlipEnabled && !marketFlipReady(d)) || !temAlertas) return 'warn';   // v3.69.0: revenda sem preço   // ligado sem pedido, ou sem canal para o aviso da compra
+                if ((d.marketEnabled && !marketList(d).length) || (d.marketFlipEnabled && !marketFlipReady(d)) || !(temAlertas || (d.webhookBuy || '').trim())) return 'warn';   // v3.69.0: revenda sem preço   // ligado sem pedido, ou sem canal para o aviso da compra
                 return 'on';
             }
             case 'treino': {
@@ -12048,7 +12052,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         const panel = document.createElement('div');
         panel.id = 'pg-dn-panel';
         panel.hidden = true;
-        const hookInput = (id, help) => `<label class="dn-field"><span>${id === 'hook' ? 'Capturas' : id === 'hook-shiny' ? 'Shinys' : id === 'hook-alerts' ? 'Alertas' : id === 'hook-human' ? 'Captcha' : 'Nível'}</span>
+        const hookInput = (id, help) => `<label class="dn-field"><span>${id === 'hook' ? 'Capturas' : id === 'hook-shiny' ? 'Shinys' : id === 'hook-alerts' ? 'Alertas' : id === 'hook-human' ? 'Captcha' : id === 'hook-buy' ? 'Compras' : 'Nível'}</span>
                 <input id="pg-dn-${id}" class="dn-input" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"><span class="dn-help">${help}</span></label>`;
         panel.innerHTML = `
             <div class="dn-head">
@@ -12068,6 +12072,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
                             ${hookInput('hook-alerts', 'Estoque, compra, venda e troca de hunt. Vazio = esses avisos NÃO são enviados.')}
                             ${hookInput('hook-level', 'Nível atingido e troca de líder. Vazio = esses avisos NÃO são enviados.')}
                             ${hookInput('hook-human', 'Verificação humana (captcha da Cloudflare) pendente e resolvida. Vazio = vai para Alertas.')}
+                        ${hookInput('hook-buy', 'Só as compras: bolas, refil de poções, Mercado Global e revenda em ciclo. Vazio = vão para Alertas.')}
                         </div>
                     </div>
                     <div class="dn-section">
@@ -12648,6 +12653,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 webhookAlerts: $('#pg-dn-hook-alerts').value.trim(),
                 webhookLevel: $('#pg-dn-hook-level').value.trim(),
                 webhookHuman: $('#pg-dn-hook-human').value.trim(),
+                webhookBuy: $('#pg-dn-hook-buy').value.trim(),   // v3.70.0
                 // com a rota ligada o campo mostra o nível da etapa (desabilitado); o valor do usuário fica em dataset.own
                 levelAlertAt: Math.max(0, parseInt(lv.disabled ? lv.dataset.own : lv.value, 10) || 0),
                 levelSwap: $('#pg-dn-level-swap').checked,
@@ -12812,7 +12818,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const has = (id) => Boolean($('#pg-dn-' + id).value.trim());
             const el = $('#pg-dn-chan-summary');
             if (!has('hook')) { el.innerHTML = '<span class="dn-err-t">⚠ Cole o webhook do canal de Capturas para começar.</span>'; return; }
-            el.innerHTML = [['hook', 'Capturas'], ['hook-shiny', 'Shinys'], ['hook-alerts', 'Alertas'], ['hook-level', 'Nível'], ['hook-human', 'Captcha']]
+            el.innerHTML = [['hook', 'Capturas'], ['hook-shiny', 'Shinys'], ['hook-alerts', 'Alertas'], ['hook-level', 'Nível'], ['hook-human', 'Captcha'], ['hook-buy', 'Compras']]
                 .map(([id, n]) => `<span><b>${n}</b> ${has(id) ? '✔' : '—'}</span>`).join('');
         }
         function renderQuality() {
@@ -13797,6 +13803,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-hook-alerts').value = cfg.webhookAlerts || '';
             $('#pg-dn-hook-level').value = cfg.webhookLevel || '';
             $('#pg-dn-hook-human').value = cfg.webhookHuman || '';
+            $('#pg-dn-hook-buy').value = cfg.webhookBuy || '';   // v3.70.0
             setChanOpen(!cfg.webhookUrl);
             $('#pg-dn-list').value = cfg.watchList.join(', ');
             $('#pg-dn-shiny').checked = cfg.notifyShiny;
@@ -14136,6 +14143,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             cfg.webhookAlerts = $('#pg-dn-hook-alerts').value.trim();
             cfg.webhookLevel = $('#pg-dn-hook-level').value.trim();
             cfg.webhookHuman = $('#pg-dn-hook-human').value.trim();
+            cfg.webhookBuy = $('#pg-dn-hook-buy').value.trim();
             saveCfg(cfg);
             if (!cfg.webhookUrl) {
                 flash('⚠ Preencha o canal de Capturas primeiro.', 'warn');
@@ -14168,6 +14176,13 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 postWebhook('human', {
                     username: 'Poke Idle World',
                     embeds: [{ title: 'Teste: canal do captcha', description: 'Aqui chegará o aviso quando o jogo pedir a verificação humana (Cloudflare) e quando ela for resolvida. O script não clica no desafio: só avisa.', color: 0xf0b232 }],
+                }, { test: true });
+            }
+            if (cfg.webhookBuy) {
+                canais.push('compras');
+                postWebhook('buy', {
+                    username: 'Poke Idle World',
+                    embeds: [{ title: 'Teste: canal de compras', description: 'Aqui chegarão as compras: bolas, refil de poções e revives, Mercado Global e a revenda em ciclo.', color: 0x57f287 }],
                 }, { test: true });
             }
             renderChannels(); renderState();
@@ -14280,7 +14295,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             if (!backup) { flash('✖ Não consegui guardar a config atual antes de importar (armazenamento cheio? exclua configs guardadas). Nada foi trocado.', 'error'); return; }
             applyWholeCfg(data, keepHooks);
             if (dropsVindos.length) { for (const id of dropsVindos) droppedIds.add(id); saveDropped(); }   // drops conhecidos do "Guardar na cidade"
-            const canais = ['webhookUrl', 'webhookShiny', 'webhookAlerts', 'webhookLevel', 'webhookHuman'].filter(k => (cfg[k] || '').trim()).length;
+            const canais = ['webhookUrl', 'webhookShiny', 'webhookAlerts', 'webhookLevel', 'webhookHuman', 'webhookBuy'].filter(k => (cfg[k] || '').trim()).length;
             const resumo = [
                 `${canais} ${canais === 1 ? 'canal' : 'canais'}${keepHooks ? ' (mantidos deste painel)' : ''}`,
                 cfg.notifyEveryCapture ? 'avisa toda captura' : `lista com ${(cfg.watchList || []).length}`,
@@ -14309,7 +14324,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // Troca a config inteira (Importar e Configs guardadas): mesmos efeitos colaterais do Importar de sempre.
         function applyWholeCfg(data, keepHooks) {
-            const mine = { webhookUrl: cfg.webhookUrl, webhookShiny: cfg.webhookShiny, webhookAlerts: cfg.webhookAlerts, webhookLevel: cfg.webhookLevel, webhookHuman: cfg.webhookHuman };
+            const mine = { webhookUrl: cfg.webhookUrl, webhookShiny: cfg.webhookShiny, webhookAlerts: cfg.webhookAlerts, webhookLevel: cfg.webhookLevel, webhookHuman: cfg.webhookHuman, webhookBuy: cfg.webhookBuy };
             cfg = migrateCfg(Object.assign({}, DEFAULTS, data));   // v3.55.0: perfis por hunt de um export antigo viram a lista única (migrateCfg)
             if (keepHooks) Object.assign(cfg, mine);
             cfg.cfgVersion = 2;

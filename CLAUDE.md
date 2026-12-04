@@ -794,8 +794,9 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `VERSION` (manter igual ao `@version`). Reserva de gold (`autoBuyGoldReserve`) foi removida na v3.5.0.
 - Webhooks por tipo de evento: `webhookUrl` (capturas, principal), `webhookShiny`, `webhookAlerts`,
   `webhookLevel` e `webhookHuman` (v3.41.0, canal "Captcha": verificação humana pendente/resolvida; vazio = cai em Alertas, pedido
-  do usuário em 18/10/2026). Todo envio passa por `postWebhook(kind, payload, meta)` com `kind` em
-  `capture|shiny|alert|level|human`. **Sem fallback desde a v3.5.1** (pedido do usuário: só enviar se o canal
+  do usuário em 18/10/2026), e `webhookBuy` (v3.70.0, canal "Compras", pedido do usuário em 04/12/2026: compra de bolas,
+  refil de poções/revives, Mercado Global e revenda em ciclo, `postWebhook('buy', ...)`; vazio = cai em Alertas; o alerta de estoque baixo segue em Alertas). Todo envio passa por `postWebhook(kind, payload, meta)` com `kind` em
+  `capture|shiny|alert|level|human|buy`. **Sem fallback desde a v3.5.1** (pedido do usuário: só enviar se o canal
   estiver preenchido): `alert` e `level` com canal vazio NÃO são enviados (ficam só no log como
   `webhook-sem-canal`); a única exceção é `shiny`, que cai em `webhookUrl` por ser uma captura. Os badges
   do painel ficam ⚠ quando um módulo está ligado sem o canal dele, e o Salvar avisa. Eventos novos (ROADMAP)

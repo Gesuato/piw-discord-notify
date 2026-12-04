@@ -65,7 +65,7 @@ const base = () => ({ marketEnabled: true, marketEveryMin: 3, marketKeepGold: 0,
         assert(posts[1].body.price === 4500 && posts[1].body.quantity === 70 && JSON.stringify(posts[1].body.ids) === '["L2","L2b"]', '2º: completa os 70 no próximo (ids agrupados): ' + JSON.stringify(posts[1].body));
         assert(cfg.marketList[0].got === 100 && api.marketEntryDone(cfg.marketList[0]) && state.saves === 1, 'got 100 salvo');
         assert(api.marketGold === 1000000 - 30 * 4000 - 70 * 4500, 'gold estimado descontado: ' + api.marketGold);
-        assert(state.hooks.length === 1 && state.hooks[0].kind === 'alert' && /comprou no Mercado Global \*\*30 Rare Candy\*\* e \*\*70 Rare Candy\*\*/.test(state.hooks[0].content) && /pedido concluído/.test(state.hooks[0].desc), 'aviso: ' + state.hooks[0].content + ' | ' + state.hooks[0].desc);
+        assert(state.hooks.length === 1 && state.hooks[0].kind === 'buy' && /comprou no Mercado Global \*\*30 Rare Candy\*\* e \*\*70 Rare Candy\*\*/.test(state.hooks[0].content) && /pedido concluído/.test(state.hooks[0].desc), 'aviso: ' + state.hooks[0].content + ' | ' + state.hooks[0].desc);
         assert(state.logs.some(([k]) => k === 'mercado-campos') && state.logs.filter(([k]) => k === 'mercado-compra').length === 2 && state.logs.some(([k, d]) => k === 'mercado' && d.ofertas['rare candy|GOLD|5000'].menor === 4000 && d.ofertas['rare candy|GOLD|5000'].dentro === 130), 'logs: ' + JSON.stringify(state.logs.map(l => l[0])));
         assert(api.marketNextAt > Date.now() && api.marketNextAt <= Date.now() + 3 * 60 * 1000 + 50, 'próxima leitura no intervalo');
         state.calls.length = 0;
