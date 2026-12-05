@@ -581,3 +581,22 @@ LOCAL da tela, emitido ao reproduzir a corrida).
 - `poke-store` / `poke-withdraw`: rotação de time direto do box (a rota hoje só troca entre os 6 do time).
 - `shiny-global`: alerta global do servidor. ~~`gym-global`~~ ver a seção "Ginásio" (feature na v3.45.0, ROADMAP #35).
 - `fishing-levelup`, `profession-*`: profissões.
+
+## Codex (bundle de 05/12/2026; usado na v3.72.0, formatos ainda não vistos no log)
+
+Janela `cdx-window` (botão do dock ao lado do Álbum), constantes no módulo compartilhado `535952` (`CODEX_BURN_MAX_POKES` 200,
+`CODEX_CONFIRM_POKES` 20, `CODEX_POKE_BONUS`, `CODEX_MILESTONES`, `codexLevelOf(burned, targets)`). Tudo por REST:
+
+- `GET /api/game/codex` → `{ protocol, points, milestone{ points, xpPct, lootPct, catchPct } | null, pokes:[{ id (espécie), name, looktype,
+  rarity, burned, targets:[bronze, prata, ouro] (acumulados), eligible, protected }], items:[{ id, name, icon, category, burned, targets, owned,
+  locked, protected, drops, value }] }`.
+- `GET /api/game/codex/pokemon?species=<id>` → `{ pokemon:[{ id, level, quality, ivTotal, nickname, tms, addons, rareCandies, medals }] }`, do pior
+  pro melhor; sem shiny, time, 🔒, anunciado, em troca, com held/aura, baú da família, Breeding Box, inicial e Ditto.
+- `POST /api/game/codex/burn` Pokémon `{ kind:'poke', ref, pokeIds, requestId, seenBurned, protocol }`, item `{ kind:'item', ref, qty, requestId,
+  seenBurned, protocol }` → `{ kind, refId, refName, burnedNow, levelBefore, levelAfter, duplicate? }`. `requestId` = UUID sem hífens (idempotência:
+  repetido volta `duplicate`). Erro 409 com "progresso"/"desatualizada" = a página mudou, reler. Só funciona na cidade; irreversível; não passa do Ouro.
+  A confirmação digitada (lote ≥ 20, Pokémon com TM/costume/candy/medalha, item ≥ 1kk) é só da tela.
+- `POST /api/game/codex/protect { kind, ref, protected }` → `{ poke:[ids], item:[ids] }` (cadeado "Proteger da queima" da página).
+- Bônus de página de Pokémon (só ao matar/capturar a espécie): Bronze +1% XP, Prata +2% XP e +2% loot, Ouro +3% XP, loot e ×1,03 captura. Item:
+  +1/2/3% de drop daquele item. Cada nível = 1 ponto; marcos globais (ex.: 1400 pts = +8% XP, +5% loot, +2% captura; último 2700 = +12%/+8%/+3%).
+  Metas de Pokémon por raridade (COMMON 100/500/2000, UNCOMMON 50/250/1000, RARE 30/150/500, EPIC 20/80/250, LEGENDARY e MYTHIC 10/30/100).

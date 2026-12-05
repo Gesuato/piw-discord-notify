@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.71.3
+// @version      3.72.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.71.3';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.72.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -75,6 +75,10 @@
         pokeSellKeepQuality: 0, // v3.34.0: qualidade (multiplicador) a partir da qual NUNCA vende, ex.: 1.8; 0 = só as regras por raridade
         pokeSellEveryMin: 10,   // v3.13.0: intervalo mínimo entre vendas de Pokémon (minutos)
         pokeSellEveryMaxMin: 15, // intervalo máximo; 0 ou <= mínimo = fixo. Entre os dois é sorteado a cada ciclo
+        codexEnabled: false,    // v3.72.0: queimar Pokémon no Codex (página da espécie: +XP/loot/captura contra ela), na viagem, antes da venda
+        codexSpecies: '',       // espécies (nomes separados por vírgula); vazio = todas
+        codexLevel: 3,          // subir a página até 1 Bronze, 2 Prata, 3 Ouro
+        codexMaxQuality: 1.3,   // só queima qualidade ABAIXO disso (1.3 = guarda Rare para cima); 0 = qualquer
         boxAlertAt: 200,        // v3.28.0: box (Pokémon na conta, estimado) acima disso = alerta + viagem de venda; 0 = desligado
         levelAlertAt: 0,        // avisar quando o líder chegar a este nível; 0 = desligado
         levelSwap: false,       // ao atingir, trocar o líder pelo próximo do time abaixo do nível
@@ -7223,7 +7227,7 @@
     const TRIP_PHASE_PCT = { 'indo para a cidade': 15, 'na cidade': 50, 'voltando': 90 };
     function tripLastText() {
         if (!lastTripInfo) return '';
-        const nome = { itens: 'drops', pokes: 'Pokémon', bolas: 'bolas', suprimentos: 'poções/revives', cla: 'clã', guardar: 'guardar', evoluir: 'evolução', slot: 'slot machine', time: 'ler o time', breeding: 'breeding', ginasio: 'ginásios', jenny: 'Officer Jenny', profissao: 'profissão' };
+        const nome = { itens: 'drops', pokes: 'Pokémon', bolas: 'bolas', suprimentos: 'poções/revives', cla: 'clã', guardar: 'guardar', evoluir: 'evolução', slot: 'slot machine', time: 'ler o time', breeding: 'breeding', ginasio: 'ginásios', jenny: 'Officer Jenny', profissao: 'profissão', codex: 'Codex' };
         return `Última ${new Date(lastTripInfo.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}: ${lastTripInfo.tarefas.map(t => `${nome[t.key] || t.key} ${t.ok ? '✔' : '✖'}`).join(' · ')}`;
     }
     // Estado para a faixa do painel: { busy, pct, title, sub }.
@@ -7258,6 +7262,7 @@
         for (const [key, n] of needs) {
             if (key === 'itens') tarefas.push({ key, run: () => runSellCycle(true, n.dados?.wanted, n.dados?.hunt) });
             else if (key === 'pokes') tarefas.push({ key, run: () => runPokeSellCycle(true) });
+            else if (key === 'codex') tarefas.push({ key, run: () => codexCityWork() });   // v3.72.0: queima no Codex (sempre antes da venda de Pokémon)
             else if (key === 'time') tarefas.push({ key, run: () => Promise.resolve(pokeSellRefreshList()).then(ok => ({ ok, motivo: ok ? null : 'o jogo não respondeu ao pedido da lista' })) });
             else if (key === 'bolas' && n.dados) tarefas.push({ key, run: () => autoBuyBalls(n.dados.id, n.dados.qty, n.dados.min) });
             else if (key === 'suprimentos') tarefas.push({ key, run: () => supplyCityWork() });
@@ -7269,6 +7274,9 @@
             else if (key === 'jenny') tarefas.push({ key, run: () => invJennyCityWork() });   // v3.50.0: Officer Jenny (Shopping)
             else if (key === 'breeding') tarefas.push({ key, run: () => breedCityWork() });
         }
+        // v3.72.0: o Codex queima ANTES de a venda de Pokémon vender os mesmos Pokémon.
+        const iCodex = tarefas.findIndex(t => t.key === 'codex'), iPokes = tarefas.findIndex(t => t.key === 'pokes');
+        if (iPokes >= 0 && iCodex > iPokes) tarefas.splice(iPokes, 0, tarefas.splice(iCodex, 1)[0]);
         // Guardar na cidade (v3.18.0): última tarefa de toda viagem que tenha outra coisa a fazer.
         // v3.59.0: compra do Mercado Global esperando a família = viagem só para guardar (carona 'guardar' de tripAugment).
         const soGuardar = needs.some(([key]) => key === 'guardar');
@@ -7344,6 +7352,8 @@
         if (!has('pokes') && cfg.pokeSellEnabled && pokeSellCandidates(cfg).length) needs.push(['pokes', { dados: null, motivo: 'carona' }]);
         else if (!has('pokes') && typeof pokeSellListUnread === 'function' && pokeSellListUnread()) needs.push(['pokes', { dados: null, motivo: 'lista de Pokémon nunca lida (o jogo só responde na cidade)' }]);
         else if (!has('time') && typeof pokesListWanted === 'function' && pokesListWanted()) needs.push(['time', { dados: null, motivo: 'ler o time na cidade (lista nunca lida)' }]);
+        // v3.72.0: Codex — página com Pokémon novo, ou viagem que vai vender Pokémon (o Codex escolhe antes da venda).
+        if (!has('codex') && typeof codexWanted === 'function' && (codexWanted() || (has('pokes') && codexOn() && !codexRunning))) needs.push(['codex', { dados: null, motivo: 'carona' }]);
         if (!has('bolas') && cfg.autoBuy) {
             const id = watchedBallId(), q = ballQty(id), min = effectiveBallsMin();
             if (id != null && q != null && q < min) needs.push(['bolas', { dados: { id, qty: q, min }, motivo: 'carona' }]);
@@ -7808,6 +7818,227 @@
             info.family = r.ok;
             info.familyMotivo = r.motivo || null;
         }
+    }
+
+    // ---- Codex (v3.72.0): queimar Pokémon de fora do time para subir a página da espécie ----
+    // Pedido do usuário em 05/12/2026 ("sacrificar certos Pokémon aumenta a XP ganha daquele Pokémon; quero poder ativar").
+    // Levantado no bundle do cliente em 05/12/2026 (janela `cdx-window`, constantes do módulo 535952); formatos ainda NÃO
+    // vistos no log — `codex-campos`/`codex-lista-campos` registram as chaves na 1ª leitura:
+    //   GET  /api/game/codex -> { protocol, points, milestone{ points, xpPct, lootPct, catchPct }, pokes:[{ id (espécie), name,
+    //        looktype, rarity, burned, targets:[bronze, prata, ouro] (acumulados), eligible, protected }], items:[...] }
+    //   GET  /api/game/codex/pokemon?species=<id> -> { pokemon:[{ id, level, quality, ivTotal, nickname, tms, addons, rareCandies,
+    //        medals }] } — já SEM shiny, time, 🔒, anunciado, em troca, com held/aura, família e Breeding Box; ordem do pior pro melhor.
+    //   POST /api/game/codex/burn { kind:'poke', ref:<espécie>, pokeIds[], requestId, seenBurned, protocol } -> { kind, refId,
+    //        refName, burnedNow, levelBefore, levelAfter, duplicate? }; 409 "progresso/desatualizada" = página mudou: reler. Máx. 200.
+    //   Bônus da página (só ao matar/capturar AQUELA espécie): Bronze +1% XP · Prata +2% XP e loot · Ouro +3% XP, loot e captura;
+    //   cada nível vale 1 ponto de Codex, e os pontos destravam bônus em todas as hunts. A queima só funciona NA CIDADE e é
+    //   irreversível: é tarefa da viagem (`codex`), sempre ANTES da venda de Pokémon da mesma viagem.
+    //   Regras do script (além das do jogo): nunca nível > 1, qualidade ≥ `codexMaxQuality` (ou ≥ o piso da venda), com TM/
+    //   costume/Rare Candy/medalha, capturado há < 2 min, nem quem o breeding, a Raid ou o clã seguram.
+    const CODEX_URL = '/api/game/codex';
+    const CODEX_BURN_URL = '/api/game/codex/burn';
+    const CODEX_TICK_MS = 60 * 1000;
+    const CODEX_READ_MS = 15 * 60 * 1000;      // releitura na hunt (só para o painel e para pedir a carona)
+    const CODEX_RETRY_MS = 30 * 60 * 1000;     // leitura falhou / nunca leu: a viagem tenta ler na cidade a cada 30 min
+    const CODEX_BURN_MAX = 200;                // o jogo aceita até 200 por queima
+    const CODEX_PAGES_PER_TRIP = 15;           // espécies por viagem (cada uma = 1 GET + POSTs)
+    const CODEX_PAUSE_MS = 700;
+    const CODEX_RECENT_MS = 2 * 60 * 1000;
+    const CODEX_LEVEL_NAMES = ['sem nível', '🥉 Bronze', '🥈 Prata', '🥇 Ouro'];
+    const CODEX_LEVEL_BONUS = ['', '+1% XP', '+2% XP e loot', '+3% XP, loot e captura'];
+
+    let codexState = null;          // { at, protocol, points, milestone, pokes }
+    let codexReadAt = 0, codexReadTry = 0;
+    let codexFieldsLogged = false, codexListLogged = false, codexBurnLogged = false;
+    let codexRunning = false;
+    const codexSeen = {};           // espécie -> `eligible` depois da última passada na cidade (só volta com captura nova)
+    let codexLast = null;           // { at, queimados, subiu:[], falhas:[] } da última passada (painel)
+    let onCodexChange = null;
+
+    function codexNotify() { if (onCodexChange) { try { onCodexChange(); } catch { /* painel fechado */ } } }
+    function codexOn(d) { return Boolean((d || cfg).codexEnabled); }
+    function codexMaxQ(d) { const v = parseFloat(String((d || cfg).codexMaxQuality ?? '').replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : 0; }
+    function codexGoal(d) { const n = Number((d || cfg).codexLevel); return n >= 1 && n <= 3 ? Math.floor(n) : 3; }
+    const codexKey = (s) => normalize(String(s || '')).replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    function codexSpecies(d) { return String((d || cfg).codexSpecies || '').split(/[,;\n]+/).map(codexKey).filter(Boolean); }
+    function codexLevelOf(burned, targets) { const b = Number(burned) || 0, t = Array.isArray(targets) ? targets : []; return b >= t[2] ? 3 : b >= t[1] ? 2 : b >= t[0] ? 1 : 0; }
+    function codexNeed(page, d) { const t = Array.isArray(page?.targets) ? Number(page.targets[codexGoal(d) - 1]) : NaN; return Number.isFinite(t) ? Math.max(0, t - (Number(page.burned) || 0)) : 0; }
+    function codexWantsPage(page, d) {
+        const lista = codexSpecies(d);
+        return !lista.length || lista.includes(codexKey(page?.name)) || lista.includes(String(page?.id));
+    }
+    // Páginas que o script sobe: espécie pedida (lista vazia = todas), sem o cadeado do Codex, abaixo da meta.
+    function codexPages(d) { return codexState ? codexState.pokes.filter(p => p && codexWantsPage(p, d) && !p.protected && codexNeed(p, d) > 0) : []; }
+    // Carona: página que ganhou Pokémon novo desde a última passada (o jogo conta `eligible`); nunca lido = tenta a cada 30 min.
+    function codexWanted() {
+        if (!codexOn() || codexRunning) return false;
+        if (!codexState) return Date.now() - codexReadTry >= CODEX_RETRY_MS;
+        return codexPages().some(p => Number(p.eligible) > (codexSeen[p.id] ?? 0));
+    }
+
+    // Motivo para NÃO queimar `p` (item da lista do Codex da espécie `speciesId`); null = queima.
+    function codexReason(p, d, speciesId) {
+        d = d || cfg;
+        if (!p || p.id == null) return 'inválido';
+        if (p.shiny) return 'shiny';
+        if (p.team || p.leader) return 'no time';
+        if (p.starter) return 'inicial';
+        if (p.locked) return 'cadeado';
+        if (p.listed || p.tradeId) return 'anunciado';
+        if (p.breedingBox) return 'na Breeding Box';
+        if (Number(p.level) > 1) return `nível ${Number(p.level)}`;
+        if ((Number(p.tms) || 0) > 0 || (Number(p.addons) || 0) > 0 || (Number(p.rareCandies) || 0) > 0 || (Number(p.medals) || 0) > 0) return 'TM/costume/Rare Candy/medalha';
+        if (typeof recentCaptureIds !== 'undefined') { const at = recentCaptureIds.get(String(p.id)); if (at && Date.now() - at < CODEX_RECENT_MS) return 'capturado agora'; }
+        if (typeof raidKeepsPoke === 'function' && raidKeepsPoke(p.id)) return 'Raid com a família';
+        if (typeof clanKeepsSpecies === 'function' && clanKeepsSpecies(Number(speciesId))) return 'tarefa do clã';
+        if (typeof breedKeepsPoke === 'function' && breedKeepsPoke(Object.assign({ speciesId: Number(speciesId) }, p))) return 'breeding';
+        const q = Number(p.quality);
+        if (!Number.isFinite(q)) return 'sem qualidade';
+        const maxQ = codexMaxQ(d);
+        if (maxQ && q >= maxQ) return `qualidade ${q} ≥ ${maxQ}`;
+        const keepQ = typeof pokeSellKeepQ === 'function' ? pokeSellKeepQ(d) : 0;
+        if (keepQ && q >= keepQ) return `qualidade ${q} ≥ ${keepQ} (guardada pela venda)`;
+        return null;
+    }
+
+    async function codexRead(motivo) {
+        codexReadTry = Date.now();
+        try {
+            const r = await gameApi(CODEX_URL);
+            if (!r || !Array.isArray(r.pokes)) throw new Error('resposta sem a lista de páginas');
+            codexState = { at: Date.now(), protocol: r.protocol ?? null, points: Number(r.points) || 0, milestone: r.milestone || null, pokes: r.pokes.filter(p => p && p.id != null) };
+            codexReadAt = Date.now();
+            if (!codexFieldsLogged) {
+                codexFieldsLogged = true;
+                const ex = codexState.pokes.find(p => Number(p.eligible) > 0) || codexState.pokes[0] || null;
+                logEvent('codex-campos', { chaves: Object.keys(r), protocol: r.protocol ?? null, pontos: codexState.points, marco: codexState.milestone, paginas: codexState.pokes.length, chavesPagina: ex ? Object.keys(ex) : null, exemplo: ex ? { id: ex.id, name: ex.name, rarity: ex.rarity, burned: ex.burned, targets: ex.targets, eligible: ex.eligible, protected: ex.protected } : null });
+            }
+            codexNotify();
+            return true;
+        } catch (err) {
+            logEvent('codex-erro', { fase: 'leitura', motivo, erro: String(err?.message || err) });
+            codexNotify();
+            return false;
+        }
+    }
+    function codexTick() {
+        if (!codexOn()) return;
+        if (Date.now() - codexReadAt >= CODEX_READ_MS && Date.now() - codexReadTry >= 5 * 60 * 1000) codexRead('tique');
+    }
+    const codexSleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const codexReqId = () => { try { return crypto.randomUUID().replace(/-/g, ''); } catch { return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`; } };
+
+    // Uma página: lista da espécie, quem passa nas regras (pior primeiro), queima até a meta em lotes de até 200.
+    async function codexBurnPage(page, res) {
+        let lista;
+        try { lista = (await gameApi(`${CODEX_URL}/pokemon?species=${encodeURIComponent(page.id)}`))?.pokemon; }
+        catch (err) { res.falhas.push(`${page.name}: ${err?.message || err}`); logEvent('codex-erro', { fase: 'lista', especie: page.name, erro: String(err?.message || err) }); return; }
+        if (!Array.isArray(lista)) { res.falhas.push(`${page.name}: lista sem Pokémon`); return; }
+        if (!codexListLogged && lista.length) { codexListLogged = true; logEvent('codex-lista-campos', { especie: page.name, total: lista.length, chaves: Object.keys(lista[0]), exemplo: lista[0] }); }
+        const motivos = {};
+        const ok = lista.filter(p => { const m = codexReason(p, cfg, page.id); if (m) motivos[m] = (motivos[m] || 0) + 1; return !m; })
+            .sort((a, b) => (Number(a.quality) || 0) - (Number(b.quality) || 0) || (Number(a.ivTotal) || 0) - (Number(b.ivTotal) || 0));
+        let fila = ok.slice(0, codexNeed(page));
+        let queimados = 0, retried = false;
+        const antes = codexLevelOf(page.burned, page.targets);
+        while (fila.length) {
+            const lote = fila.slice(0, CODEX_BURN_MAX);
+            const body = { kind: 'poke', ref: page.id, pokeIds: lote.map(p => p.id), requestId: codexReqId(), seenBurned: Number(page.burned) || 0, protocol: codexState?.protocol ?? null };
+            let r;
+            try { r = await gameApi(CODEX_BURN_URL, { method: 'POST', body: JSON.stringify(body) }); }
+            catch (err) {
+                const msg = String(err?.message || err);
+                if (!retried && /progresso|desatualizada/i.test(msg) && await codexRead('página desatualizada')) {   // o jogo mudou a página: relê e tenta 1x
+                    retried = true;
+                    const nova = codexState.pokes.find(p => String(p.id) === String(page.id));
+                    if (nova) { page = nova; fila = fila.slice(0, codexNeed(page)); continue; }
+                }
+                res.falhas.push(`${page.name}: ${msg}`);
+                logEvent('codex-erro', { fase: 'queima', especie: page.name, pedidos: lote.length, erro: msg });
+                break;
+            }
+            if (!codexBurnLogged) { codexBurnLogged = true; logEvent('codex-queima-campos', { chaves: Object.keys(r || {}), resposta: r }); }
+            const n = r?.duplicate ? 0 : (Number.isFinite(Number(r?.burnedNow)) ? Number(r.burnedNow) : lote.length);
+            queimados += n;
+            page.burned = (Number(page.burned) || 0) + n;
+            page.eligible = Math.max(0, (Number(page.eligible) || 0) - n);
+            const ids = new Set(lote.map(p => String(p.id)));
+            if (n === lote.length) {   // todos foram: tira das listas do box (a venda da mesma viagem relê de qualquer jeito)
+                if (typeof lastPokesList !== 'undefined') lastPokesList = lastPokesList.filter(p => !ids.has(String(p.id)));
+                if (typeof captureQueue !== 'undefined' && captureQueue.some(p => ids.has(String(p.id)))) { captureQueue = captureQueue.filter(p => !ids.has(String(p.id))); saveBoxQueue(); }
+                if (typeof boxSoldSince !== 'undefined') boxSoldSince += n;
+            }
+            fila = fila.slice(lote.length);
+            if (n < lote.length) break;   // o jogo queimou menos que o pedido (ou duplicada): não insiste nesta viagem
+            if (fila.length) await codexSleep(CODEX_PAUSE_MS);
+        }
+        const depois = codexLevelOf(page.burned, page.targets);
+        codexSeen[page.id] = Number(page.eligible) || 0;
+        if (queimados) res.queimados += queimados;
+        if (queimados) res.paginas.push(`${queimados}× ${page.name}`);
+        if (depois > antes) res.subiu.push({ name: page.name, level: depois });
+        logEvent('codex-queima', { especie: page.name, id: page.id, lista: lista.length, dentroDasRegras: ok.length, queimados, progresso: `${page.burned}/${page.targets?.[codexGoal() - 1]}`, antes, depois, foraDasRegras: motivos });
+    }
+
+    // Tarefa `codex` da viagem (na cidade).
+    async function codexCityWork(manual) {
+        if (!manual && !codexOn()) return { ok: true, motivo: 'desligado' };
+        if (codexRunning) return { ok: false, motivo: 'queima do Codex já em andamento' };
+        codexRunning = true;
+        const res = { at: Date.now(), queimados: 0, paginas: [], subiu: [], falhas: [] };
+        const pontosAntes = codexState?.points ?? null, marcoAntes = codexState?.milestone?.points ?? null;
+        try {
+            if (!(await codexRead('cidade'))) return { ok: false, motivo: 'o jogo não respondeu a leitura do Codex' };
+            const pages = codexPages().filter(p => Number(p.eligible) > 0)
+                .sort((a, b) => (Number(b.eligible) || 0) - (Number(a.eligible) || 0))
+                .slice(0, CODEX_PAGES_PER_TRIP);
+            for (const page of pages) {
+                await codexBurnPage(page, res);
+                await codexSleep(CODEX_PAUSE_MS);
+            }
+            if (res.queimados) await codexRead('depois da queima');
+        } finally {
+            codexRunning = false;
+            codexLast = res;
+            codexNotify();
+        }
+        logEvent('codex', { queimados: res.queimados, paginas: res.paginas, subiu: res.subiu, falhas: res.falhas, pontos: codexState?.points ?? null, marco: codexState?.milestone ?? null });
+        if (res.queimados && typeof requestPokes === 'function') requestPokes(1500);
+        const marcoNovo = codexState?.milestone && codexState.milestone.points !== marcoAntes ? codexState.milestone : null;
+        if (res.subiu.length || marcoNovo) {
+            const who = playerName();
+            const linhas = res.subiu.map(s => `${s.name}: ${CODEX_LEVEL_NAMES[s.level]} (${CODEX_LEVEL_BONUS[s.level]} contra ${s.name})`);
+            if (marcoNovo) linhas.push(`Novo marco: ${fmtNum(marcoNovo.points)} pontos → +${marcoNovo.xpPct}% XP · +${marcoNovo.lootPct}% loot · +${marcoNovo.catchPct}% captura em todas as hunts`);
+            postWebhook('alert', {
+                content: `📜 ${who ? `**${who}**` : 'Sua conta'}: Codex — ${res.subiu.length ? res.subiu.map(s => `${s.name} ${CODEX_LEVEL_NAMES[s.level]}`).join(', ') : `marco de ${fmtNum(marcoNovo.points)} pontos`}`,
+                username: 'Poke Idle World',
+                embeds: [{
+                    title: 'Codex: página subiu',
+                    description: `${who ? `Conta: ${who}\n` : ''}${linhas.join('\n')}\nQueimados nesta viagem: ${res.queimados} (${res.paginas.join(', ')})${codexState ? `\nPontos de Codex: ${fmtNum(codexState.points)}${pontosAntes != null ? ` (antes ${fmtNum(pontosAntes)})` : ''}` : ''}\nEm ${new Date().toLocaleString('pt-BR')}`,
+                    color: 0xe5ad35,
+                }],
+            }, { evento: 'codex', subiu: res.subiu.length });
+        }
+        return { ok: !res.falhas.length, queimados: res.queimados, subiu: res.subiu.length, motivo: res.falhas.length ? res.falhas.slice(0, 2).join('; ') : null };
+    }
+    // Status para o painel.
+    function codexStatus(d) {
+        d = d || cfg;
+        if (!codexState) return codexReadTry ? 'Codex não lido (o jogo não respondeu; a viagem tenta de novo na cidade).' : 'Codex ainda não lido.';
+        const pages = codexState.pokes.filter(p => codexWantsPage(p, d));
+        const falta = pages.filter(p => codexNeed(p, d) > 0);
+        const prontas = falta.filter(p => !p.protected && Number(p.eligible) > 0);
+        const ult = codexLast ? ` · última viagem: ${codexLast.queimados ? `queimou ${codexLast.queimados}` : 'nada queimado'}${codexLast.falhas.length ? ` (✖ ${codexLast.falhas[0]})` : ''}` : '';
+        return `${fmtNum(codexState.points)} pontos${codexState.milestone ? ` (+${codexState.milestone.xpPct}% XP global)` : ''} · ${codexSpecies(d).length ? `${pages.length} espécie(s) da lista` : 'todas as espécies'} · ${falta.length} abaixo de ${CODEX_LEVEL_NAMES[codexGoal(d)]} · ${prontas.length} com Pokémon para queimar${ult}`;
+    }
+    // Linhas da tabela do painel: espécies da lista ou, com a lista vazia, as que têm Pokémon para queimar.
+    function codexRows(d) {
+        d = d || cfg;
+        if (!codexState) return [];
+        const lista = codexSpecies(d);
+        const pages = codexState.pokes.filter(p => codexWantsPage(p, d) && (lista.length || Number(p.eligible) > 0 || (Number(p.burned) || 0) > 0));
+        return pages.map(p => ({ p, nivel: codexLevelOf(p.burned, p.targets), need: codexNeed(p, d), meta: Number(p.targets?.[codexGoal(d) - 1]) || 0 }))
+            .sort((a, b) => (b.need > 0) - (a.need > 0) || (Number(b.p.eligible) || 0) - (Number(a.p.eligible) || 0) || String(a.p.name).localeCompare(String(b.p.name)));
     }
 
     // ---- Dungeons (v3.68.0): corridas solo seguidas enquanto houver chave, chaves da família e volta para a hunt ----
@@ -12019,7 +12250,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             }
             case 'venda': {
                 const itens = d.sellEnabled, pokes = d.pokeSellEnabled;
-                if (!itens && !pokes && !depositWanted(d)) return 'off';
+                if (!itens && !pokes && !depositWanted(d) && !codexOn(d)) return 'off';
                 if (!temAlertas) return 'warn';
                 if (itens && !d.sellRule && !Object.keys(d.sellItems || {}).length) return 'warn';   // v3.55.0: sem regra e sem marcados = nada para vender
                 if (pokes && !pokeSellHasRules(d)) return 'warn';
@@ -12094,6 +12325,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             `Avisos: ${d.notifyEveryCapture ? 'toda captura' : (d.watchList && d.watchList.length ? `lista (${d.watchList.length})` : 'todas')}${d.notifyShiny ? ' + shiny' : ''}${d.lockNotified ? ' + 🔒' : ''}${d.familyNotified ? ' + 📦' : ''}`,
             `Bolas: ${!((Number(d.ballsMin) || 0) > 0 || d.autoBuy) ? 'desligado' : `${d.ballsWatch && d.ballsWatch !== 'auto' ? ballName(Number(d.ballsWatch)) : 'em uso'} < ${Number(d.ballsMin) || (d.autoBuy ? 1 : 0)}${d.autoBuy ? ' + compra' : ''}`}${supplyOn(d) ? ` · refil: ${supplySlots(d).map(s => `${s.name} < ${s.min}`).join(', ')}` : ''}${d.healJoyEnabled ? ' · Joy' : ''}${d.cityIdleEnabled ? ` · volta da cidade ${Number(d.cityIdleMin) || IDLE_MIN_DEFAULT} min${idleDefaultSlug(d) ? ` (padrão ${idleDefaultSlug(d)})` : ''}` : ''}`,
             `Venda: ${[d.sellEnabled ? (d.sellRule ? `drops comuns até ${sellRuleMaxPrice(d) ? `${fmtNum(sellRuleMaxPrice(d))} gold` : 'qualquer preço'}${Object.keys(d.sellItems || {}).length ? ` + ${Object.keys(d.sellItems || {}).length} marcados` : ''}` : `${Object.keys(d.sellItems || {}).length} drops marcados`) : '', d.pokeSellEnabled ? `Pokémon (${TIERS.filter(t => pokeSellLimit(d, t.key) > 0).length} raridades${pokeSellKeepQ(d) ? `, guarda ≥ ${pokeSellKeepQ(d)}` : ''})` : '', depositWanted(d) ? 'guardar' : ''].filter(Boolean).join(' + ') || 'desligada'} · viagem ${d.tripEveryMin}${d.tripEveryMaxMin > d.tripEveryMin ? `–${d.tripEveryMaxMin}` : ''} min`,
+            `Codex: ${codexOn(d) ? `queima ${codexSpecies(d).length ? codexSpecies(d).join(', ') : 'todas as espécies'} até ${CODEX_LEVEL_NAMES[codexGoal(d)]}${codexMaxQ(d) ? `, qualidade < ${codexMaxQ(d)}` : ''}` : 'desligado'}`,
             `Mercado: ${d.marketEnabled ? (marketList(d).length ? `${marketList(d).filter(marketEntryDone).length}/${marketList(d).length} pedidos, a cada ${marketEveryRange(d).min}${marketEveryRange(d).max > marketEveryRange(d).min ? `–${marketEveryRange(d).max}` : ''} min${marketKeepGold(d) ? `, reserva ${marketKeepGold(d).toLocaleString('pt-BR')} gold` : ''}${marketKeepDiamonds(d) ? `, reserva ${marketKeepDiamonds(d)} diamonds` : ''}${d.marketToFamily ? ', comprado → família' : ''}` : 'sem pedido') : 'desligado'}${d.marketFlipEnabled ? ` · revenda ${marketFlipReady(d) ? `de ${d.marketFlipItem}` : 'incompleta'}` : ''}`,
             `Treino: ${[d.routeEnabled && rota.length ? (st >= rota.length ? 'rota concluída' : `rota${cfg.routeName ? ` "${cfg.routeName}"` : ''} ${st + 1}/${rota.length}`) : ((Number(d.levelAlertAt) || 0) ? `nível ${d.levelAlertAt}${d.levelSwap ? ' + troca' : ''}` : ''), d.dailyEnabled ? (d.dailyAuto ? `daily sozinha (${dailyAreas(d).join('+')})` : 'daily') : '', d.giftEnabled ? 'gift' : '', d.evolveEnabled ? 'evolução' : '', d.slotEnabled ? 'slot machine' : ''].filter(Boolean).join(' + ') || 'desligado'}`,
             `Profissão: ${[d.catchRouteEnabled ? `rota de captura (${(Array.isArray(d.catchRouteAreas) && d.catchRouteAreas.length ? d.catchRouteAreas : ['kanto']).join('+')}${Number(d.catchRouteMaxLevel) ? ` até lv ${d.catchRouteMaxLevel}` : ''}${d.catchRouteAuto ? ', bola auto' : ''})` : '', d.clanEnabled ? `clã ${clanName(d.clanKey)}${d.clanRoute ? ' + caça' : ''}` : '', profOn(d) ? `profissão ${[d.profRankupEnabled ? 'rank up' : '', d.profRoute ? 'caça' : ''].filter(Boolean).join(' + ')}` : ''].filter(Boolean).join(' + ') || 'desligada'}`,
@@ -12245,6 +12477,20 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <div class="dn-status col">
                             <div class="dn-inline"><b id="pg-dn-psell-status"></b><span class="k">prévia</span><button type="button" class="dn-btn dn-btn--ghost dn-btn--sm r" id="pg-dn-psell-refresh" title="Pede a lista de Pokémon ao jogo.">Atualizar lista</button></div>
                             <table class="dn-prev" aria-label="Prévia da venda"><thead><tr><th>Pokémon</th><th>Raridade</th><th class="n">Poder</th><th>Decisão</th></tr></thead><tbody id="pg-dn-psell-list"></tbody></table>
+                        </div>
+                        </div>
+                    </div>
+                    <div class="dn-section dn-blk" id="pg-dn-blk-codex" data-blk="codex">
+                        <h3><span class="chev">▶</span>📜 Codex <span class="sum" id="pg-dn-sum-codex"></span><span class="spacer"></span><label class="dn-toggle"><input id="pg-dn-codex" type="checkbox"><span class="sw"></span>Queimar sozinho</label></h3>
+                        <div class="in">
+                        <p class="dn-help">Queima (consome para sempre) Pokémon de fora do time no Codex do jogo para subir a página da espécie: 🥉 Bronze +1% XP · 🥈 Prata +2% XP e loot · 🥇 Ouro +3% XP, loot e captura — o bônus vale ao MATAR ou capturar aquela espécie (XP do treinador e do Pokémon). Cada nível também soma pontos de Codex, que dão bônus em todas as hunts. Só funciona na cidade: vai na viagem, antes da venda de Pokémon. Queima os piores primeiro.</p>
+                        <label class="dn-field"><span>Espécies</span><input id="pg-dn-codex-species" class="dn-input" type="text" placeholder="ex.: rhyhorn, phanpy — vazio = todas" spellcheck="false"></label>
+                        <label class="dn-field"><span>Subir a página até</span><select id="pg-dn-codex-level" class="dn-select"><option value="1">🥉 Bronze (+1% XP)</option><option value="2">🥈 Prata (+2% XP e loot)</option><option value="3">🥇 Ouro (+3% XP, loot e captura)</option></select></label>
+                        <label class="dn-field"><span>Só queima qualidade abaixo de</span><input id="pg-dn-codex-maxq" class="dn-input dn-input--sm" type="number" min="0" step="0.01" placeholder="0 = qualquer"></label>
+                        <p class="dn-help">Nunca queima: shiny, time, inicial, Ditto, 🔒, anunciado, em troca, com held/aura, família ou Breeding Box (regras do jogo); nem nível acima de 1, com TM/costume/Rare Candy/medalha, capturado há menos de 2 min, qualidade acima do piso da venda, nem o que o breeding, a Raid ou o clã seguram. O cadeado "Proteger da queima" do próprio Codex também vale.</p>
+                        <div class="dn-status col">
+                            <div class="dn-inline"><b id="pg-dn-codex-status"></b><button type="button" class="dn-btn dn-btn--ghost dn-btn--sm r" id="pg-dn-codex-read" title="Lê as páginas do Codex (funciona na hunt).">Ler Codex</button></div>
+                            <table class="dn-prev" aria-label="Páginas do Codex"><thead><tr><th>Espécie</th><th>Página</th><th class="n">Queimados</th><th class="n">Disponíveis</th></tr></thead><tbody id="pg-dn-codex-list"></tbody></table>
                         </div>
                         </div>
                     </div>
@@ -12854,6 +13100,10 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 debug: $('#pg-dn-debug').checked,
                 ...sellFormCfg(),   // v3.55.0: sellEnabled, sellRule, sellRuleMaxPrice, sellItems (marcados) e sellNever (exceções) do rascunho da mochila
                 pokeSellEnabled: $('#pg-dn-psell').checked,
+                codexEnabled: $('#pg-dn-codex').checked,
+                codexSpecies: $('#pg-dn-codex-species').value.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean).join(', '),
+                codexLevel: codexGoal({ codexLevel: $('#pg-dn-codex-level').value }),
+                codexMaxQuality: codexMaxQ({ codexMaxQuality: $('#pg-dn-codex-maxq').value }),
                 boxAlertAt: Math.max(0, parseInt($('#pg-dn-box-alert').value, 10) || 0),
                 tripEveryMin: Math.max(1, parseInt($('#pg-dn-trip-min').value, 10) || 10),
                 tripEveryMaxMin: Math.max(0, parseInt($('#pg-dn-trip-max').value, 10) || 0),
@@ -13137,6 +13387,19 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const ok = sendGame({ type: 'pokes-get' });
             flash(ok ? '📥 Pedi a lista de Pokémon ao jogo…' : '✖ Sem socket do jogo ainda. Recarregue o painel.', ok ? 'info' : 'error', 3000);
         };
+
+        // ---- Codex (v3.72.0) ----
+        function renderCodex() {
+            const d = current();
+            $('#pg-dn-codex-status').textContent = codexStatus(d);
+            const rows = codexRows(d);
+            $('#pg-dn-sum-codex').textContent = codexOn(d) ? `· ${codexSpecies(d).length ? codexSpecies(d).length + ' espécie(s)' : 'todas'} até ${CODEX_LEVEL_NAMES[codexGoal(d)]}${codexState ? ` · ${fmtNum(codexState.points)} pts` : ''}` : '· desligado';
+            $('#pg-dn-codex-list').innerHTML = rows.slice(0, 40).map(r => `<tr class="${r.need > 0 && Number(r.p.eligible) > 0 && !r.p.protected ? 'sell' : 'keep'}"><td>${escHtml(r.p.name || '?')}${r.p.protected ? ' <span class="k">🔒 protegida</span>' : ''}</td><td>${CODEX_LEVEL_NAMES[r.nivel]}</td><td class="n">${fmtNum(Number(r.p.burned) || 0)} / ${fmtNum(r.meta)}</td><td class="n">${fmtNum(Number(r.p.eligible) || 0)}</td></tr>`).join('')
+                + (rows.length > 40 ? `<tr class="keep"><td colspan="4">… e mais ${rows.length - 40}</td></tr>` : '')
+                + (codexState && !rows.length ? `<tr class="keep"><td colspan="4">${codexSpecies(d).length ? 'Nenhuma espécie da lista encontrada no Codex (confira os nomes).' : 'Nenhuma página com Pokémon para queimar agora.'}</td></tr>` : '');
+        }
+        onCodexChange = () => { if (!panel.hidden) renderCodex(); };
+        $('#pg-dn-codex-read').onclick = () => { flash('📥 Lendo o Codex…', 'info', 3000); codexRead('botão').then(ok => { if (!ok) flash('✖ O jogo não respondeu a leitura do Codex (veja o log codex-erro).', 'error'); }); };
 
         // ---- Treino ----
         function renderLevelField() {
@@ -13814,7 +14077,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             if (dirty) $('#pg-dn-save').click();
             const needs = tripAugment([]);
             if (!needs.length) { flash('⚠ Nada para levar: nenhum drop marcado nesta hunt, nenhum Pokémon nas regras e bolas, poções e revives acima do limite.', 'warn'); return; }
-            const nome = { itens: 'drops', pokes: 'Pokémon', bolas: 'bolas', suprimentos: 'poções/revives', cla: 'clã', guardar: 'guardar', evoluir: 'evolução', slot: 'slot machine', time: 'ler o time', breeding: 'breeding', ginasio: 'ginásios', jenny: 'Officer Jenny', profissao: 'profissão' };
+            const nome = { itens: 'drops', pokes: 'Pokémon', bolas: 'bolas', suprimentos: 'poções/revives', cla: 'clã', guardar: 'guardar', evoluir: 'evolução', slot: 'slot machine', time: 'ler o time', breeding: 'breeding', ginasio: 'ginásios', jenny: 'Officer Jenny', profissao: 'profissão', codex: 'Codex' };
             flash(`🏙 Indo à cidade: ${needs.map(n => nome[n[0]]).join(', ')}…`, 'info', 90000);
             tripNeeds.clear();
             cityTrip('manual: ' + needs.map(n => n[0]).join('+'), tripTasksFor(needs)).then(r => {
@@ -13824,6 +14087,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                     if (t.key === 'pokes') return `Pokémon ${t.ok ? `✔ ${x.vendidos ?? ''} por ${fmtNum(x.ganho || 0)} gold` : `✖ ${t.motivo || ''}`}`;
                     if (t.key === 'suprimentos') return `poções/revives ${t.ok ? `✔ ${(x.compras || []).map(c => `${c.comprado} ${c.name}`).join(', ') || 'estoque ok'}` : `✖ ${t.motivo || ''}`}`;
                     if (t.key === 'bolas') return `bolas ${t.ok ? `✔ ${x.bought ?? ''}` : `✖ ${t.motivo || ''}`}`;
+                    if (t.key === 'codex') return `Codex ${t.ok ? `✔ ${x.queimados ?? 0} queimados${x.subiu ? `, ${x.subiu} página(s) subiram` : ''}` : `✖ ${t.motivo || ''}`}`;
                     if (t.key === 'evoluir') return `evolução ${t.ok ? `✔ ${x.feitos ?? ''}` : `✖ ${t.motivo || ''}`}`;
                     if (t.key === 'ginasio') return `ginásios ${t.ok ? `✔ ${x.vitorias ?? 0} vit., ${x.derrotas ?? 0} der., ${x.bonus ?? 0} bônus` : `✖ ${t.motivo || ''}`}`;
                     return `${nome[t.key] || t.key} ${t.ok ? '✔' : `✖ ${t.motivo || ''}`}`;
@@ -13873,7 +14137,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // ---- preencher e redesenhar tudo ----
         function renderLive() {
-            renderChannels(); renderQuality(); renderBalls(); renderSupply(); renderHeal(); renderIdle(); renderMarket(); renderHold(); renderSellCount(); renderPokeSell(); renderRoute(); renderDaily(); renderGift(); renderEvolve(); renderSlot(); renderBoss(); renderInv(); renderRaid(); renderDungeon(); renderBreed(); renderGuild(); renderFarm(); renderCatch(); renderClan(); renderDeposit(); renderTrip(); renderState();
+            renderChannels(); renderQuality(); renderBalls(); renderSupply(); renderHeal(); renderIdle(); renderMarket(); renderHold(); renderSellCount(); renderPokeSell(); renderCodex(); renderRoute(); renderDaily(); renderGift(); renderEvolve(); renderSlot(); renderBoss(); renderInv(); renderRaid(); renderDungeon(); renderBreed(); renderGuild(); renderFarm(); renderCatch(); renderClan(); renderDeposit(); renderTrip(); renderState();
         }
         function fill() {
             $('#pg-dn-hook').value = cfg.webhookUrl;
@@ -13930,6 +14194,11 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-trip-max').value = cfg.tripEveryMaxMin || '';
             for (const i of panel.querySelectorAll('.pg-dn-psell-lim')) i.value = pokeSellLimit(cfg, i.dataset.tier) || '';
             $('#pg-dn-psell-keepq').value = pokeSellKeepQ(cfg) || '';
+            $('#pg-dn-codex').checked = Boolean(cfg.codexEnabled);
+            $('#pg-dn-codex-species').value = cfg.codexSpecies || '';
+            $('#pg-dn-codex-level').value = String(codexGoal(cfg));
+            $('#pg-dn-codex-maxq').value = codexMaxQ(cfg) || '';
+            if (cfg.codexEnabled && !codexState && Date.now() - codexReadTry > 60 * 1000) codexRead('painel');
             sellDraft = null;
             loadItemsCatalog().then(() => { if (!panel.hidden) rerenderSell(); });
             renderSellList();
@@ -14523,6 +14792,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     setInterval(slotTick, SLOT_TICK_MS);
     setInterval(gymTick, GYM_TICK_MS);   // v3.45.0: ginásios (plano por prazo; desafio/resgate só na viagem)
     setInterval(breedTick, BREED_TICK_MS);
+    setInterval(codexTick, CODEX_TICK_MS);   // v3.72.0: Codex (leitura das páginas; a queima é na viagem)
     setInterval(guildTick, GUILD_TICK_MS);
     setInterval(farmTick, FARM_TICK_MS);
     if (cfg.farmEnabled) setTimeout(farmTick, 9000);   // v3.33.0: farm por lista logo após a carga (depois do socket/retomada da recarga)

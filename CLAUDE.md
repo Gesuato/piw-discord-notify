@@ -258,6 +258,20 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `venda-pokes-lista { fresca }`) antes de decidir, porque o último frame pode ser velho (Pokémon posto no time na mão).
   Sem resposta segue com a última lista. Harness: `init.freshPokes` responde ao `pokes-get`; timers avançam o relógio.
   A aba de id `bolas` chama-se "🛒 Compras" desde a v3.11.0 (id mantido por causa do `pgDiscordNotifyUi`).
+- Codex (v3.72.0, aba Venda → bloco "📜 Codex", `cfg.codexEnabled`/`codexSpecies` (nomes por vírgula, vazio = todas)/`codexLevel` (1 Bronze, 2 Prata,
+  3 Ouro; padrão 3)/`codexMaxQuality` (só queima quality ABAIXO disso, padrão 1.3, 0 = qualquer); módulo `// ---- Codex (v3.72.0)` antes das Dungeons;
+  bundle de 05/12/2026, `docs/mensagens-do-jogo.md` → "Codex"; formatos ainda NÃO vistos no log — `codex-campos`, `codex-lista-campos`,
+  `codex-queima-campos`): pedido do usuário em 05/12/2026 ("sacrificar certos Pokémon aumenta a XP ganha daquele Pokémon"). O bônus da página vale
+  ao MATAR/capturar AQUELA espécie (Bronze +1% XP, Prata +2% XP e loot, Ouro +3% XP, loot e captura) + pontos de Codex (marcos globais). REST:
+  `GET /api/game/codex` (`protocol`, `points`, `milestone`, `pokes[{ id=espécie, name, burned, targets[3], eligible, protected }]`), `GET
+  /api/game/codex/pokemon?species=<id>` (`pokemon[{ id, level, quality, ivTotal, tms, addons, rareCandies, medals }]`, o jogo já tira shiny/time/🔒/
+  anunciado/troca/held/família/Breeding Box), `POST /api/game/codex/burn { kind:'poke', ref, pokeIds (máx. 200), requestId, seenBurned, protocol }` →
+  `{ burnedNow, levelBefore, levelAfter, duplicate? }`; 409 "progresso/desatualizada" = relê e tenta 1x. Queima SÓ na cidade: tarefa `codex` da
+  viagem, sempre ANTES de `pokes` (`tripTasksFor` reordena); carona quando uma página da lista ganhou Pokémon (`eligible` > `codexSeen` da última
+  passada), quando a viagem vai vender Pokémon, ou nunca lido (1x/30 min). Regras do script (`codexReason`): nunca nível > 1, TM/costume/Rare
+  Candy/medalha, capturado há < 2 min, quality ≥ `codexMaxQuality` ou ≥ piso da venda (`pokeSellKeepQ`), breeding/Raid/clã; piores primeiro, até a
+  meta, no máx. 15 espécies por viagem. Página subiu ou marco novo = aviso em Alertas. Logs `codex`, `codex-queima { foraDasRegras }`, `codex-erro`.
+  Teste: `node test/codex.test.js` (loader próprio no teste: `init.pages`, `init.lists`, `init.burn`).
 - Time e líder (v3.2.0): `pokes.list[]` traz `team`, `slot` (0-based), `leader`, `level`, `id` (cuid string).
   Líder = `leader: true` ou o 1º por slot. `poke-xp { id, speciesId, xpGained, xp, level, leveledUp }` chega a
   cada abate (CONFIRMADO 24/09/2026; `id`/`level` são do líder); `field-kill` também traz `level` e `leveledUp`.
