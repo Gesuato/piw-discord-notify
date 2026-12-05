@@ -298,11 +298,14 @@ const base = () => ({ marketEnabled: true, marketEveryMin: 3, marketKeepGold: 0,
         assert(buys[0].kind === 'item' && buys[0].refId === 70000 && buys[0].currency === 'DIAMONDS' && buys[0].price === 1 && buys[0].quantity === 2, '1º: 2 tokens com os 2 diamonds: ' + JSON.stringify(buys[0]));
         assert(buys[1].kind === 'diamonds' && buys[1].currency === 'GOLD' && buys[1].price === 6999999 && buys[1].quantity === 3 && JSON.stringify(buys[1].ids) === '["D1"]', '2º: só os 3 diamonds que faltam (gold 30M − reserva 1M dá 4): ' + JSON.stringify(buys[1]));
         assert(buys[2].kind === 'item' && buys[2].quantity === 3 && buys[2].price === 1 && buys.length === 3, '3º: mais 3 tokens; nenhum a 2 💎 nem o diamond a 9M: ' + JSON.stringify(buys));
-        assert(sells.length === 5 && sells.every(s => s.kind === 'item' && s.refId === 70000 && s.quantity === 1 && s.price === 109999999 && s.currency === 'GOLD'), 'anuncia 5 (máx. por leitura; 9 − 1 que fica), 1 por POST: ' + JSON.stringify(sells));
+        assert(sells.length === 5 && sells.every(s => s.kind === 'item' && s.refId === 70000 && s.quantity === 1 && s.price === 119999999 && s.currency === 'GOLD'), 'anuncia 5 (máx. por leitura; 9 − 1 que fica), 1 por POST, a 120M (outro) − 1: ' + JSON.stringify(sells));
         const st = api.marketFlipLast;
-        assert(st.anuncios === 5 && st.naMochila === 4 && st.meusAnuncios === 6 && st.menorVenda === 120000000 && st.menorItem === 1 && st.menorDiamond === 6999999, 'estado: ' + JSON.stringify(st));
+        assert(st.anuncios === 5 && st.naMochila === 4 && st.meusAnuncios === 6 && st.menorVenda === 120000000 && st.menorItem === 1 && st.menorDiamond === 6999999 && st.precoVenda === 119999999, 'estado: ' + JSON.stringify(st));
         assert(state.hooks.some(h => /revenda de \*\*Bronze Boss Token\*\*/.test(h.content) && /Anunciou 5/.test(h.desc)), 'aviso: ' + JSON.stringify(state.hooks));
         assert(api.marketHistory().some(h => h.venda && h.qtd === 1) && /lucro ~/.test(api.marketFlipStatus(cfg)) && /anunciou 5/.test(api.marketFlipStatus(cfg)), 'histórico/status: ' + api.marketFlipStatus(cfg));
+        // v3.71.0: o preço do painel é o mínimo; concorrente acima = ele − 1, no mínimo ou abaixo = o mínimo
+        assert(api.marketFlipListPrice(109999999, null) === 109999999 && api.marketFlipListPrice(109999999, 120000000) === 119999999
+            && api.marketFlipListPrice(109999999, 110000000) === 109999999 && api.marketFlipListPrice(109999999, 90000000) === 109999999, 'preço do anúncio');
         // sem lucro: não compra diamond, avisa
         const c2 = Object.assign({}, cfg, { marketFlipDiamondMax: 120000000 });
         const { api: b, state: s2 } = loadMarketModule(c2, { items, api: (url) => url.startsWith('/api/game/market?') ? { listings, mine: [] } : url === '/api/game/diamonds' ? { diamonds: 0 } : url === '/api/game/depot' ? { inventory: [] } : { ok: true } });

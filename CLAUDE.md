@@ -140,7 +140,9 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   UM por POST (quantidade 1 = preço igual se o servidor ler por unidade ou total; resposta do `sell` ainda NÃO vista), até 5 por leitura.
   Reservas `marketKeepGold`/`marketKeepDiamonds` valem; até 10 compras por leitura. `marketFlipKeepsItem` tira o item da venda no NPC e do
   guardar. Logs `mercado-ciclo { fase: compra|anuncio|fim|item }`, `mercado-ciclo-erro`; histórico da aba marca anúncios (`venda: true`).
-  Caso 13 do `test/market.test.js`.
+  Caso 13 do `test/market.test.js`. v3.71.0 (pedido do usuário em 04/12/2026): o preço de venda do painel é o MÍNIMO — anuncia pelo menor
+  anúncio de OUTRO jogador em gold − 1 (`marketFlipListPrice`), nunca abaixo do mínimo; sem concorrente = o mínimo. Anúncio já feito não é
+  remarcado (não há cancelamento no script). Log `mercado-ciclo { fase:'anuncio', preco, piso, menorOutro }`.
 - Cura na Joy (v3.22.0, aba Compras → 💊 Nurse Joy, `cfg.healJoyEnabled`, módulo `// ---- Cura na Joy` antes da Lógica
   principal; bundle em 29/09/2026, campos ainda não vistos no log): `field` traz `fainted`, `reviveInMs`, `noRevive` (time
   inteiro), `heroHp`; sem Revive o servidor manda `field-teleport-city` (a tela vai a Cerulean e envia `set-city`, mas NÃO

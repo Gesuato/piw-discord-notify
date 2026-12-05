@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.70.1
+// @version      3.71.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.70.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.71.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -1488,7 +1488,10 @@
     //   2) sobrou item barato e faltou diamond: lê o gold (`GET /api/game/shop` -> { gold }) e compra diamond (anúncio kind 'diamonds' em
     //      GOLD) por até `marketFlipDiamondMax` cada, só o que falta para o item barato que sobrou (reserva `marketKeepGold`) — e SÓ se o
     //      ciclo dá lucro (diamond × preço do item < venda × 97%, taxa do mercado 2–3%); depois repete o passo 1;
-    //   3) anuncia o item da mochila (`GET /api/game/depot` -> inventory, menos `marketFlipKeep`) por `marketFlipSellPrice` gold:
+    //   3) anuncia o item da mochila (`GET /api/game/depot` -> inventory, menos `marketFlipKeep`) em gold. v3.71.0 (pedido do usuário
+    //      em 04/12/2026: "o preço que eu colocar deve ser o mínimo; se tiver mais caro, o mais barato do mercado − 1 gold"):
+    //      `marketFlipSellPrice` é o PISO — preço = menor anúncio de OUTRO jogador em gold − 1, nunca abaixo do piso; sem
+    //      concorrente ou concorrente no piso/abaixo = o piso (`marketFlipListPrice`). Anúncios já feitos não são remarcados.
     //      `sell { kind, refId, quantity: 1, price, currency: 'GOLD' }`, UM anúncio de 1 unidade por POST — com quantidade 1 o preço é o
     //      mesmo se o servidor ler por unidade ou pelo total (resposta do `sell` ainda NÃO vista no log: `mercado-ciclo { resposta }`).
     //      Até MARKET_FLIP_LIST_PER_SCAN anúncios por leitura.
@@ -1499,12 +1502,14 @@
     const MARKET_FLIP_FEE = 0.97;
     const MARKET_DEPOT_URL = '/api/game/depot';
     const MARKET_SHOP_URL = '/api/game/shop';
-    let marketFlipLast = null;              // { at, item, compras[], anuncios, naMochila, meusAnuncios, menorItem, menorDiamond, menorVenda, avisos[], erro }
+    let marketFlipLast = null;              // { at, item, compras[], anuncios, precoVenda, naMochila, meusAnuncios, menorItem, menorDiamond, menorVenda, avisos[], erro }
     function marketFlipNum(v) { return Math.max(0, Math.floor(Number(v) || 0)); }
     function marketFlipBuyMax(d) { return marketFlipNum((d || cfg).marketFlipBuyMax); }
     function marketFlipSellPrice(d) { return marketFlipNum((d || cfg).marketFlipSellPrice); }
     function marketFlipDiaMax(d) { return marketFlipNum((d || cfg).marketFlipDiamondMax); }
     function marketFlipKeep(d) { return marketFlipNum((d || cfg).marketFlipKeep); }
+    // v3.71.0: preço do anúncio = menor concorrente − 1, com o preço do painel como mínimo.
+    function marketFlipListPrice(piso, menorOutro) { return menorOutro != null && menorOutro - 1 > piso ? menorOutro - 1 : piso; }
     function marketFlipReady(d) { d = d || cfg; return Boolean(String(d.marketFlipItem || '').trim()) && marketFlipBuyMax(d) > 0 && marketFlipSellPrice(d) > 0; }
     function marketFlipOn(d) { d = d || cfg; return Boolean(d.marketFlipEnabled) && marketFlipReady(d); }
     // Lucro por unidade em gold (venda menos a taxa menos o custo em diamond comprado com gold); null = sem preço de diamond.
@@ -1528,7 +1533,7 @@
         return p.join(', ');
     }
     async function marketFlipRun(listings, mine, mineList, motivo) {
-        const st = { at: Date.now(), item: null, compras: [], anuncios: 0, naMochila: null, meusAnuncios: null, menorItem: null, menorDiamond: null, menorVenda: null, avisos: [], erro: null };
+        const st = { at: Date.now(), item: null, compras: [], anuncios: 0, precoVenda: null, naMochila: null, meusAnuncios: null, menorItem: null, menorDiamond: null, menorVenda: null, avisos: [], erro: null };
         marketFlipLast = st;
         const r = marketResolve({ item: cfg.marketFlipItem });
         if (!r) { st.erro = `"${cfg.marketFlipItem}" não existe no catálogo do jogo nem no do mercado (confira o nome)`; logEvent('mercado-ciclo', { fase: 'item', erro: st.erro, motivo }); return st; }
@@ -1548,7 +1553,9 @@
         st.menorDiamond = diamonds.length ? diamonds[0].price : null;
         st.menorVenda = vendas.length ? vendas[0].price : null;
         if (Array.isArray(mineList)) st.meusAnuncios = mineList.filter(m => m && marketNameKey(m.name) === marketNameKey(r.name) && moeda(m) === 'GOLD').reduce((a, m) => a + marketFlipNum(m.quantity), 0);
-        const buyMax = marketFlipBuyMax(), diaMax = marketFlipDiaMax(), venda = marketFlipSellPrice();
+        const buyMax = marketFlipBuyMax(), diaMax = marketFlipDiaMax(), piso = marketFlipSellPrice();
+        const venda = marketFlipListPrice(piso, st.menorVenda);
+        st.precoVenda = venda;
         let buys = 0, parou = false;
         const comprar = async (kind, refId, c, want, cur, nome) => {
             buys++;
@@ -1635,13 +1642,13 @@
                 if (resp && resp.gold != null) marketNoteGold(resp.gold);
                 st.anuncios++;
                 if (st.meusAnuncios != null) st.meusAnuncios++;
-                logEvent('mercado-ciclo', { fase: 'anuncio', item: r.name, refId: r.refId, preco: venda, gold: marketGold, motivo, resposta: marketRespSummary(resp) });
+                logEvent('mercado-ciclo', { fase: 'anuncio', item: r.name, refId: r.refId, preco: venda, piso, menorOutro: st.menorVenda, gold: marketGold, motivo, resposta: marketRespSummary(resp) });
                 marketHistAdd({ item: r.name, qtd: 1, pedido: 1, preco: venda, moeda: 'gold', total: venda, venda: true });
             }
             if (st.naMochila != null) st.naMochila = Math.max(0, st.naMochila - st.anuncios);
         }
-        if (st.menorVenda != null && st.menorVenda < venda) st.avisos.push(`tem ${st.item} anunciado mais barato (${fmtNumBR(st.menorVenda)} gold)`);
-        logEvent('mercado-ciclo', { fase: 'fim', item: r.name, motivo, resumo: marketFlipSummary(st), menorItem: st.menorItem, menorDiamond: st.menorDiamond, menorVenda: st.menorVenda, naMochila: st.naMochila, meusAnuncios: st.meusAnuncios, gold: marketGold, diamonds: marketDiamonds });
+        if (st.menorVenda != null && st.menorVenda <= piso) st.avisos.push(`tem ${st.item} anunciado a ${fmtNumBR(st.menorVenda)} gold (no seu mínimo ou abaixo): anuncio pelo mínimo`);
+        logEvent('mercado-ciclo', { fase: 'fim', item: r.name, motivo, resumo: marketFlipSummary(st), menorItem: st.menorItem, menorDiamond: st.menorDiamond, menorVenda: st.menorVenda, precoVenda: st.precoVenda, naMochila: st.naMochila, meusAnuncios: st.meusAnuncios, gold: marketGold, diamonds: marketDiamonds });
         if (st.compras.length || st.anuncios) marketFlipAlert(st);
         return st;
     }
@@ -1649,7 +1656,7 @@
         const who = playerName();
         const mention = cfg.mentionUserId ? `<@${cfg.mentionUserId}> ` : '';
         const linhas = st.compras.map(c => c.qtd > 0 ? `Comprou ${fmtNumBR(c.qtd)} ${c.item} × ${fmtNumBR(c.preco)} ${c.moeda}` : `Falhou: ${c.item} a ${fmtNumBR(c.preco)} ${c.moeda} · ${c.erro || 'o jogo não confirmou'}`);
-        if (st.anuncios) linhas.push(`Anunciou ${st.anuncios} ${st.item} a ${fmtNumBR(marketFlipSellPrice())} gold cada`);
+        if (st.anuncios) linhas.push(`Anunciou ${st.anuncios} ${st.item} a ${fmtNumBR(st.precoVenda)} gold cada` + (st.precoVenda > marketFlipSellPrice() ? ` (mais barato do mercado − 1; mínimo ${fmtNumBR(marketFlipSellPrice())})` : ' (seu mínimo)'));
         for (const a of st.avisos) linhas.push(`⚠ ${a}`);
         postWebhook('buy', {
             content: `${mention}🔁 ${who ? `**${who}**` : 'Sua conta'} · revenda de **${st.item}**: ${marketFlipSummary(st)}`,
@@ -1679,6 +1686,7 @@
             const info = [];
             if (st.menorItem != null) info.push(`item a ${fmtNumBR(st.menorItem)} 💎`);
             if (st.menorDiamond != null) info.push(`diamond a ${fmtNumBR(st.menorDiamond)} gold`);
+            if (st.precoVenda != null) info.push(`anuncia a ${fmtNumBR(st.precoVenda)} gold` + (st.menorVenda != null ? ` (mais barato do mercado: ${fmtNumBR(st.menorVenda)})` : ''));
             if (st.naMochila != null) info.push(`${fmtNumBR(st.naMochila)} na mochila`);
             if (st.meusAnuncios != null) info.push(`${fmtNumBR(st.meusAnuncios)} anunciados`);
             if (info.length) p.push(info.join(', '));
@@ -12388,7 +12396,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                     <div class="dn-section">
                         <h3>🔁 Revenda em ciclo <span class="spacer"></span><label class="dn-toggle"><input id="pg-dn-flip" type="checkbox"><span class="sw"></span>Ligar</label></h3>
                         <div class="dn-inline">Item <input id="pg-dn-flip-item" class="dn-input" type="text" placeholder="Bronze Boss Token" spellcheck="false"></div>
-                        <div class="dn-inline">Comprar por até <input id="pg-dn-flip-buy" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="1"> diamonds · anunciar por <input id="pg-dn-flip-sell" class="dn-input" type="text" placeholder="109.999.999" spellcheck="false"> gold</div>
+                        <div class="dn-inline">Comprar por até <input id="pg-dn-flip-buy" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="1"> diamonds · anunciar por no mínimo <input id="pg-dn-flip-sell" class="dn-input" type="text" placeholder="109.999.999" spellcheck="false" title="Anuncia pelo mais barato do mercado − 1 gold, nunca abaixo deste valor"> gold <span class="dn-hint">(mais barato do mercado − 1)</span></div>
                         <div class="dn-inline">Comprar diamond por até <input id="pg-dn-flip-dia" class="dn-input" type="text" placeholder="7.000.000" spellcheck="false"> gold · deixar <input id="pg-dn-flip-keep" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="0"> na mochila</div>
                         <div class="dn-status"><span>🔁</span><span id="pg-dn-flip-status"></span></div>
                         <p class="dn-help">A cada leitura do mercado (mesmo intervalo dos pedidos acima): 1) compra o item em diamonds por até o preço; 2) se ainda tem item barato e acabou o diamond, compra diamond com gold por até o preço (só o que falta, e só se o ciclo dá lucro: diamond × preço do item menor que a venda menos 3% de taxa); 3) anuncia o item da mochila pelo preço de venda, 1 unidade por anúncio (até 5 por leitura). O gold da venda entra quando alguém compra e a leitura seguinte usa. As reservas de gold e diamonds acima valem. Preços em gold aceitam 109.999.999, 110m, 7k. O item do ciclo não é vendido no NPC nem guardado na família. Avisos no canal de Alertas.</p>
