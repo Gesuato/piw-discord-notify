@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.71.0
+// @version      3.71.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.71.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.71.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -1626,6 +1626,8 @@
                 st.naMochila = marketFlipNum(it?.quantity);
             } catch (err) { logEvent('mercado-ciclo-erro', { fase: 'mochila', erro: String(err?.message || err), motivo }); }
             const n = st.naMochila == null ? 0 : Math.min(MARKET_FLIP_LIST_PER_SCAN, st.naMochila - marketFlipKeep());
+            // v3.71.1: o log de 05/12/2026 mostrava "nada a fazer" com 13 na mochila e nenhum anúncio, sem dizer o porquê
+            if (st.naMochila > 0 && n <= 0) st.avisos.push(`${fmtNumBR(st.naMochila)} na mochila e o campo "deixar na mochila" é ${fmtNumBR(marketFlipKeep())}: nada para anunciar`);
             for (let i = 0; i < n; i++) {
                 const body = { action: 'sell', kind: r.kind, refId: r.refId, quantity: 1, price: venda, currency: 'GOLD' };
                 let resp, erro = null;
@@ -1648,7 +1650,7 @@
             if (st.naMochila != null) st.naMochila = Math.max(0, st.naMochila - st.anuncios);
         }
         if (st.menorVenda != null && st.menorVenda <= piso) st.avisos.push(`tem ${st.item} anunciado a ${fmtNumBR(st.menorVenda)} gold (no seu mínimo ou abaixo): anuncio pelo mínimo`);
-        logEvent('mercado-ciclo', { fase: 'fim', item: r.name, motivo, resumo: marketFlipSummary(st), menorItem: st.menorItem, menorDiamond: st.menorDiamond, menorVenda: st.menorVenda, precoVenda: st.precoVenda, naMochila: st.naMochila, meusAnuncios: st.meusAnuncios, gold: marketGold, diamonds: marketDiamonds });
+        logEvent('mercado-ciclo', { fase: 'fim', item: r.name, motivo, resumo: marketFlipSummary(st), menorItem: st.menorItem, menorDiamond: st.menorDiamond, menorVenda: st.menorVenda, precoVenda: st.precoVenda, naMochila: st.naMochila, deixar: marketFlipKeep(), meusAnuncios: st.meusAnuncios, gold: marketGold, diamonds: marketDiamonds });
         if (st.compras.length || st.anuncios) marketFlipAlert(st);
         return st;
     }
