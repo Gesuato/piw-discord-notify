@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.71.2
+// @version      3.71.3
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.71.2';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.71.3';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -6887,6 +6887,7 @@
             const item = (typeof itemsCatalog !== 'undefined' && itemsCatalog?.get(id)) || null;
             const e = depositListEntry(lista, id, item?.name || '');
             if (!e || have - e.keep <= 0) continue;
+            if (depositPersonal.has(id) && e.keep > 0) continue;   // v3.71.3: pessoal com reserva nunca sai (Depot leva a pilha inteira)
             if (depositListHoldReason(id, item, null)) continue;
             return `${have - e.keep}x ${item?.name || e.name || `Item ${id}`}`;
         }
@@ -6898,6 +6899,7 @@
         if (!(Math.floor(Number(inv?.quantity) || 0) > 0)) return 'vazio';
         if (!droppedIds.has(id)) return 'não é drop de hunt';
         if (DEPOSIT_SKIP_CATS.includes(String(item?.category || inv?.category || ''))) return 'consumível';
+        if (cfg.depositItems === 'family' && depositPersonal.has(id)) return 'item pessoal (o jogo não deixa na família)';   // v3.71.3
         if (typeof sellWouldSell === 'function' ? sellWouldSell(id, cfg, item) : (cfg.sellEnabled && cfg.sellItems && cfg.sellItems[id])) return 'marcado para venda';   // v3.55.0: regra ou marcação (a lista da família já venceu em sellHoldReason)
         if (typeof clanKeepsItem === 'function' && clanKeepsItem(id)) return 'tarefa do clã';
         if (typeof profKeepsItem === 'function' && profKeepsItem(id)) return 'picture da profissão';   // v3.52.0
@@ -6945,6 +6947,29 @@
         });
     }
     const FAMILY_STOP = /limite|congelad|família|familia/i;   // motivo que encerra os depósitos na família desta viagem
+    // v3.71.3 (log de 05/12/2026): "Este item é pessoal e não pode ser depositado no baú da família." (Bronze Dimensional Key) casava com
+    // FAMILY_STOP pela palavra "família" e zerava os movimentos: o Boss Token e o Strange Pheromone, que vinham depois na mochila, nunca
+    // eram tentados. Item pessoal NÃO encerra a família; é lembrado (localStorage) e vai para o Depot comum.
+    const DEPOSIT_PERSONAL_RE = /pessoal/i;
+    const PERSONAL_KEY = 'pgDiscordNotifyPersonal';
+    const depositPersonal = (() => {
+        try { const a = JSON.parse(localStorage.getItem(PERSONAL_KEY) || '[]'); return new Set(Array.isArray(a) ? a.map(Number).filter(n => n > 0) : []); }
+        catch { return new Set(); }
+    })();
+    function depositPersonalAdd(id, nome) {
+        if (depositPersonal.has(id)) return;
+        depositPersonal.add(id);
+        try { localStorage.setItem(PERSONAL_KEY, JSON.stringify([...depositPersonal])); } catch { /* sem localStorage */ }
+        logEvent('guardar-item-pessoal', { itemId: id, nome });
+    }
+    async function depositPersonalToDepot(id, qty, nome, res) {
+        try {
+            const r = await gameApi(DEPOT_MOVE_URL, { method: 'POST', body: JSON.stringify({ itemId: id, dir: 'store' }) });
+            const ficou = Array.isArray(r?.inventory) && r.inventory.some(x => Number(x?.id ?? x?.itemId) === id && Number(x.quantity) > 0);
+            if (ficou) res.erros.push(`${nome}: item pessoal, continuou na mochila`);
+            else { res.itens.push(`${qty}x ${nome}`); if (typeof sellBagSold === 'function') sellBagSold(id, qty); }
+        } catch (err) { res.erros.push(`${nome} (Depot): ${err?.message || err}`); }
+    }
 
     async function depositCityWork() {
         if (!depositWanted()) return { ok: false, motivo: 'desligado' };
@@ -6954,7 +6979,7 @@
         const lista = depositList();   // v3.59.0: lista da família + itens comprados no Mercado Global
         let movs = Infinity;
         const familiaNaConta = () => movs > 0;
-        const pararFamilia = (motivo) => FAMILY_STOP.test(motivo || '');
+        const pararFamilia = (motivo) => !DEPOSIT_PERSONAL_RE.test(motivo || '') && FAMILY_STOP.test(motivo || '');
         try {
             if (lista.length || cfg.depositItems === 'family' || cfg.depositPokes === 'family') {
                 // Sem resposta ao family-get, `lastFamily` segue null e parecia "sem família" (bobosky, 02/10/2026, com o
@@ -6991,9 +7016,21 @@
                     if (trava) { res.segurados.push(`${nome}: ${trava}`); continue; }
                     const qty = Math.floor(Number(inv.quantity) || 0) - e.keep;
                     if (qty <= 0) continue;
+                    // v3.71.3: item pessoal (o jogo recusa na família) vai para o Depot comum — que só move a pilha inteira
+                    if (depositPersonal.has(id)) {
+                        if (e.keep > 0) { res.segurados.push(`${nome}: item pessoal com reserva (o Depot só leva a pilha inteira)`); continue; }
+                        await depositPersonalToDepot(id, qty, nome, res);
+                        await depositSleep();
+                        continue;
+                    }
                     if (!familiaNaConta()) break;
                     const r = await familyItemDeposit(id, qty, nome);
                     if (r.ok) { res.itensFamilia.push(`${qty}x ${nome}`); movs--; if (typeof sellBagSold === 'function') sellBagSold(id, qty); }
+                    else if (DEPOSIT_PERSONAL_RE.test(r.motivo || '')) {
+                        depositPersonalAdd(id, nome);
+                        if (e.keep > 0) res.segurados.push(`${nome}: item pessoal com reserva (o Depot só leva a pilha inteira)`);
+                        else await depositPersonalToDepot(id, qty, nome, res);
+                    }
                     else { res.erros.push(`${nome}: ${r.motivo}`); if (pararFamilia(r.motivo)) { movs = 0; break; } }
                     await depositSleep();
                 }

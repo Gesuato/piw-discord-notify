@@ -703,6 +703,12 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   (`sellBagForFamily`). Travas da lista em `depositListHoldReason`, e o log `guardar-cidade.segurados` diz o motivo de cada item que
   ficou (ex.: Bronze Boss Token segura por `bossKeepsItem` com Auto Boss pendente/rodando ou 2 h depois de desistir, ou por ser o item
   da revenda em ciclo).
+  v3.71.3 (CAUSA REAL, log da conta de 05/12/2026): a Bronze Dimensional Key estava na lista da família; o jogo recusa com "Este item
+  é pessoal e não pode ser depositado no baú da família." e o texto casava com `FAMILY_STOP` pela palavra "família" → movimentos zerados
+  e o Boss Token/Strange Pheromone, depois dela na mochila, nunca eram tentados (às vezes guardava = a Key não estava na mochila).
+  Agora `DEPOSIT_PERSONAL_RE` (/pessoal/) não encerra a família; o id fica em `localStorage.pgDiscordNotifyPersonal` (log
+  `guardar-item-pessoal`) e o item vai para o Depot comum (`depositPersonalToDepot`, pilha inteira; com reserva > 0 fica). Caso final do
+  `test/deposit.test.js`.
 - Clã (v3.17.0, aba Profissão, ROADMAP #22, módulo `// ---- Clã` antes da Viagem): `GET /api/game/clans` (tarefa em
   `nextTask`: items/caught/kills), `POST /clans/rankup`, `/clans/change { clan, targetRank }` (só a 1ª entrada, grátis;
   NUNCA trocar de clã, custa diamante), `POST /api/game/convert { baseItemId, packs }` (100 base = 1 item de clã, mapa

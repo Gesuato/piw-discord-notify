@@ -175,5 +175,29 @@ const sellRule = (p) => (Number(p.ivTotal) < 30 ? null : 'poder alto');   // "ve
         assert(!s4.family.length && !s4.marketDeposited, 'sem movimentos: nada move e a compra segue pendente');
     }
 
+    // v3.71.3 (log de 05/12/2026): a Key é recusada como "item pessoal" (mensagem com "família") e isso NÃO pode encerrar a família:
+    // Boss Token e Pheromone, depois dela na mochila, vão; a Key vai para o Depot e fica lembrada como pessoal.
+    {
+        const bag = [
+            { id: 21287, name: 'Bronze Dimensional Key', quantity: 11, category: 'loot' },
+            { id: 70000, name: 'Bronze Boss Token', quantity: 3, category: 'loot' },
+            { id: 50, name: 'Strange Pheromone', quantity: 4, category: 'loot' },
+        ];
+        const cfg = { depositFamilyList: [{ id: 50, name: 'Strange Pheromone' }, { id: 21287, name: 'Bronze Dimensional Key' }, { id: 70000, name: 'Bronze Boss Token' }] };
+        const familyResp = ({ itemId }) => itemId === 21287 ? { ok: false, motivo: 'Este item é pessoal e não pode ser depositado no baú da família.' } : { ok: true };
+        const { api, state } = loadDepositModule(cfg, { api: depotApi(bag), items: ITEMS, familyResp, family: { movesUsed: 7, movesCap: 250, frozen: false } });
+        const r = await api.depositCityWork();
+        const it = state.family.filter(f => f.kind === 'item').map(f => f.itemId);
+        assert(JSON.stringify(it) === JSON.stringify([21287, 70000, 50]), 'Key recusada não para a família: ' + JSON.stringify(it));
+        assert(r.itens.length === 1 && /Bronze Dimensional Key/.test(r.itens[0]) && !r.erros.length, 'Key pessoal vai para o Depot sem erro: ' + JSON.stringify(r));
+        assert(state.calls.some(c => c.url === '/api/game/depot/move'), 'moveu a Key para o Depot');
+        assert(/21287/.test(state.store.pgDiscordNotifyPersonal || ''), 'Key lembrada como pessoal: ' + JSON.stringify(state.store));
+        // próxima viagem: nem tenta a família com a Key
+        const bag2 = [{ id: 21287, name: 'Bronze Dimensional Key', quantity: 2, category: 'loot' }, { id: 70000, name: 'Bronze Boss Token', quantity: 1, category: 'loot' }];
+        const { api: b2, state: t2 } = loadDepositModule(cfg, { api: depotApi(bag2), items: ITEMS, familyResp, store: { pgDiscordNotifyPersonal: '[21287]' }, family: { movesUsed: 7, movesCap: 250, frozen: false } });
+        await b2.depositCityWork();
+        assert(JSON.stringify(t2.family.map(f => f.itemId)) === JSON.stringify([70000]), 'pessoal conhecido vai direto ao Depot: ' + JSON.stringify(t2.family));
+    }
+
     console.log('OK deposit.test — drops para Depot/família, Pokémon não vendidos para a família, limite de movimentos, sem família, lista da família e itens do Mercado Global');
 })().catch(e => { console.error(e); process.exit(1); });
