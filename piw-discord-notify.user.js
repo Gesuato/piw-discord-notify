@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.71.1
+// @version      3.71.2
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.71.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.71.2';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -2122,12 +2122,14 @@
     function sellNotify() { if (onSellBagChange) { try { onSellBagChange(); } catch { /* painel fechado */ } } }
     // Pede a mochila ao jogo. Sem `force` só com a venda ligada; sempre respeita o intervalo mínimo entre pedidos.
     function sellRequestBag(force) {
-        if (!force && !cfg.sellEnabled) return false;
+        if (!force && !cfg.sellEnabled && !sellBagForFamily()) return false;
         if (Date.now() - sellBagReqAt < SELL_BAG_MIN_GAP_MS) return false;
         sellBagReqAt = Date.now();
         return sendGame({ type: 'inv-get' }) !== false;
     }
-    function sellBagTick() { if (cfg.sellEnabled && Date.now() - sellBagAt >= SELL_BAG_POLL_MS) sellRequestBag(); }
+    // v3.71.2: a lista da família também precisa da mochila lida na hunt (para pedir o guardar na viagem).
+    function sellBagForFamily() { return Array.isArray(cfg.depositFamilyList) && cfg.depositFamilyList.length > 0; }
+    function sellBagTick() { if ((cfg.sellEnabled || sellBagForFamily()) && Date.now() - sellBagAt >= SELL_BAG_POLL_MS) sellRequestBag(); }
     // O que a próxima viagem vende, pela última mochila lida: [{ itemId, qty, name, price }], já acima da reserva. `d` = cfg ou rascunho.
     function sellCandidates(d) {
         d = d || cfg;
@@ -6858,6 +6860,38 @@
         const n = normalize(name || '');
         return lista.find(e => (e.id && e.id === Number(id)) || (n && normalize(e.name) === n)) || null;
     }
+    // v3.71.2: por que um item da LISTA DA FAMÍLIA fica na mochila (null = vai). Mesmas travas de antes, agora com nome (log `guardar-cidade.segurados`).
+    function depositListHoldReason(id, item, inv) {
+        if (DEPOSIT_SKIP_CATS.includes(String(item?.category || inv?.category || ''))) return 'consumível';
+        if (typeof clanKeepsItem === 'function' && clanKeepsItem(id)) return 'tarefa do clã';
+        if (typeof profKeepsItem === 'function' && profKeepsItem(id)) return 'picture da profissão';
+        if (typeof guildKeepsItem === 'function' && guildKeepsItem(id)) return 'tributo da guild';
+        if (typeof farmKeepsItem === 'function' && farmKeepsItem(id)) return 'lista de farm';
+        if (typeof marketKeepsItem === 'function' && marketKeepsItem(id) && !(typeof marketFamilyOn === 'function' && marketFamilyOn())) return 'pedido do Mercado Global';
+        if (typeof marketFlipKeepsItem === 'function' && marketFlipKeepsItem(id)) return 'revenda em ciclo do Mercado';
+        if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) return 'token do Auto Boss (pendente/rodando ou desistiu há < 2 h)';
+        if (typeof invKeepsItem === 'function' && invKeepsItem(id)) return 'Rocket Plans';
+        if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) return 'chave de Dungeon';
+        return null;
+    }
+    // v3.71.2 (relato do usuário em 05/12/2026: "boss token e strange pheromone ficando no personagem, às vezes guarda e às vezes não"):
+    // o guardar era SÓ carona de viagem com outra tarefa — sem nada para vender/comprar a viagem do relógio saía vazia e a lista da família
+    // ficava na mochila. Agora item da lista na mochila (acima da reserva, sem trava) pede a tarefa `guardar` na viagem do relógio
+    // (`tripAugment`). Depois de um guardar, espera 30 min (limite da família, erro do jogo) antes de pedir de novo pelo mesmo motivo.
+    const DEPOSIT_LIST_RETRY_MS = 30 * 60 * 1000;
+    function depositFamilyListWanted() {
+        const lista = familyList();
+        if (!lista.length || typeof sellBag === 'undefined' || !sellBagAt) return null;
+        if (lastDeposit && Date.now() - lastDeposit.at < DEPOSIT_LIST_RETRY_MS) return null;
+        for (const [id, have] of sellBag) {
+            const item = (typeof itemsCatalog !== 'undefined' && itemsCatalog?.get(id)) || null;
+            const e = depositListEntry(lista, id, item?.name || '');
+            if (!e || have - e.keep <= 0) continue;
+            if (depositListHoldReason(id, item, null)) continue;
+            return `${have - e.keep}x ${item?.name || e.name || `Item ${id}`}`;
+        }
+        return null;
+    }
     // Motivo para um item da mochila NÃO ir para o depósito, ou null se vai.
     function depositItemReason(inv, item) {
         const id = Number(inv?.id ?? inv?.itemId);
@@ -6916,7 +6950,7 @@
         if (!depositWanted()) return { ok: false, motivo: 'desligado' };
         if (depositRunning) return { ok: false, motivo: 'já guardando' };
         depositRunning = true;
-        const res = { itens: [], itensFamilia: [], pokes: [], erros: [] };
+        const res = { itens: [], itensFamilia: [], pokes: [], erros: [], segurados: [] };
         const lista = depositList();   // v3.59.0: lista da família + itens comprados no Mercado Global
         let movs = Infinity;
         const familiaNaConta = () => movs > 0;
@@ -6952,21 +6986,14 @@
                     const e = depositListEntry(lista, id, nome);
                     if (!e) continue;
                     feitos.add(id);
-                    if (DEPOSIT_SKIP_CATS.includes(String(item?.category || inv?.category || ''))) continue;   // consumível nunca sai
-                    if (typeof clanKeepsItem === 'function' && clanKeepsItem(id)) continue;
-                    if (typeof profKeepsItem === 'function' && profKeepsItem(id)) continue;   // v3.52.0: Rare Pokémon Picture da profissão
-                    if (typeof guildKeepsItem === 'function' && guildKeepsItem(id)) continue;
-                    if (typeof farmKeepsItem === 'function' && farmKeepsItem(id)) continue;
-                    if (typeof marketKeepsItem === 'function' && marketKeepsItem(id) && !(typeof marketFamilyOn === 'function' && marketFamilyOn())) continue;   // v3.53.0: item comprado no Mercado Global fica (v3.59.0: com marketToFamily vai para a família)
-                    if (typeof marketFlipKeepsItem === 'function' && marketFlipKeepsItem(id)) continue;   // v3.69.0: item da revenda em ciclo fica para anunciar
-                    if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) continue;   // v3.43.1: token do Auto Boss pendente
-                    if (typeof invKeepsItem === 'function' && invKeepsItem(id)) continue;     // v3.50.0: Rocket Plans (não vendem nem vão para a família)
-                    if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) continue;       // v3.68.0: chave de Dungeon (o auto dungeon tira da família)
+                    // consumível, clã, profissão, guild, farm, mercado, revenda em ciclo, Auto Boss, Rocket Plans, Dungeon (v3.71.2: com motivo no log)
+                    const trava = depositListHoldReason(id, item, inv);
+                    if (trava) { res.segurados.push(`${nome}: ${trava}`); continue; }
                     const qty = Math.floor(Number(inv.quantity) || 0) - e.keep;
                     if (qty <= 0) continue;
                     if (!familiaNaConta()) break;
                     const r = await familyItemDeposit(id, qty, nome);
-                    if (r.ok) { res.itensFamilia.push(`${qty}x ${nome}`); movs--; }
+                    if (r.ok) { res.itensFamilia.push(`${qty}x ${nome}`); movs--; if (typeof sellBagSold === 'function') sellBagSold(id, qty); }
                     else { res.erros.push(`${nome}: ${r.motivo}`); if (pararFamilia(r.motivo)) { movs = 0; break; } }
                     await depositSleep();
                 }
@@ -7013,7 +7040,7 @@
             depositRunning = false;
         }
         lastDeposit = Object.assign({ at: Date.now() }, res);
-        logEvent('guardar-cidade', { itensDepot: res.itens, itensFamilia: res.itensFamilia, pokes: res.pokes, erros: res.erros, lista: lista.filter(e => !e.mercado).map(e => e.name), mercado: lista.filter(e => e.mercado).map(e => e.name), destinoItens: cfg.depositItems || null, destinoPokes: cfg.depositPokes || null, movimentosSobrando: Number.isFinite(movs) ? movs : null });
+        logEvent('guardar-cidade', { itensDepot: res.itens, itensFamilia: res.itensFamilia, pokes: res.pokes, erros: res.erros, segurados: res.segurados, lista: lista.filter(e => !e.mercado).map(e => e.name), mercado: lista.filter(e => e.mercado).map(e => e.name), destinoItens: cfg.depositItems || null, destinoPokes: cfg.depositPokes || null, movimentosSobrando: Number.isFinite(movs) ? movs : null });
         const movidos = res.itens.length + res.itensFamilia.length + res.pokes.length;
         if (movidos || res.erros.length) {
             const who = playerName();
@@ -7293,6 +7320,10 @@
         if (!has('jenny') && typeof invJennyWanted === 'function' && invJennyWanted()) needs.push(['jenny', { dados: null, motivo: 'carona' }]);
         if (!has('breeding') && typeof breedWanted === 'function' && breedWanted()) needs.push(['breeding', { dados: null, motivo: 'carona' }]);
         if (!has('guardar') && typeof marketFamilyWanted === 'function' && marketFamilyWanted()) needs.push(['guardar', { dados: null, motivo: 'itens comprados no Mercado Global para a família' }]);   // v3.59.0
+        if (!has('guardar') && typeof depositFamilyListWanted === 'function') {   // v3.71.2: lista da família na mochila também faz a viagem sair
+            const fam = depositFamilyListWanted();
+            if (fam) needs.push(['guardar', { dados: null, motivo: `lista da família na mochila (${fam})` }]);
+        }
         return needs;
     }
 

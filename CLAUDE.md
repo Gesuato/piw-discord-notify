@@ -696,6 +696,13 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   Causa (14/10/2026, 4 contas, "Transaction API error: Unable to start a transaction in the given time."): a retirada/depósito
   respondeu 12–56 s depois e TINHA acontecido, mas o breeding desistia e esperava 30 min. No breeding, "sem resposta do jogo" é
   falha transitória como "durante a hunt" (retry em `BREED_HUNT_RETRY_MS` 3 min). Caso 12 do `test/breeding.test.js`.
+  v3.71.2 (relato do usuário em 05/12/2026, outro PC sem log: "Boss Token e Strange Pheromone ficando no personagem, às vezes guarda e
+  às vezes não"): o guardar era só carona de viagem com OUTRA tarefa — sem nada para vender/comprar, a viagem do relógio saía vazia e a
+  lista da família ficava na mochila. Agora `depositFamilyListWanted()` (item da lista na mochila lida `sellBag`, acima da reserva, sem
+  trava; 30 min depois do último guardar) põe a tarefa `guardar` em `tripAugment`; a mochila é lida na hunt também com a lista preenchida
+  (`sellBagForFamily`). Travas da lista em `depositListHoldReason`, e o log `guardar-cidade.segurados` diz o motivo de cada item que
+  ficou (ex.: Bronze Boss Token segura por `bossKeepsItem` com Auto Boss pendente/rodando ou 2 h depois de desistir, ou por ser o item
+  da revenda em ciclo).
 - Clã (v3.17.0, aba Profissão, ROADMAP #22, módulo `// ---- Clã` antes da Viagem): `GET /api/game/clans` (tarefa em
   `nextTask`: items/caught/kills), `POST /clans/rankup`, `/clans/change { clan, targetRank }` (só a 1ª entrada, grátis;
   NUNCA trocar de clã, custa diamante), `POST /api/game/convert { baseItemId, packs }` (100 base = 1 item de clã, mapa
