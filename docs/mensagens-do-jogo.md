@@ -523,7 +523,8 @@ Janela "Mercado Global" (`window.market`), só para VIP (`vipGate`); o jogo deix
     `ids = listing.ids ?? [listing.id]`). **Usado pelo script (v3.53.0).**
   - `buy { id, quantity:1, price, currency }` — comprar um Pokémon.
   - `sell { kind:'item'|'ball'|'diamonds', refId, quantity, price, currency }` (taxa 2–3 %, mín. preço do NPC para item em gold) —
-    **usado pela revenda em ciclo (v3.69.0)**, sempre com `quantity: 1`; resposta ainda não vista (`mercado-ciclo { fase:'anuncio', resposta }`),
+    **usado pela revenda em ciclo (v3.69.0)**; `price` é POR UNIDADE (bundle de 06/12/2026: a janela mostra total = quantidade × preço e
+    "preço/unidade" na confirmação), por isso desde a v3.72.1 o script manda UM anúncio com a quantidade toda; resposta ainda não vista (`mercado-ciclo { fase:'anuncio', resposta }`),
     `sell-pokemon`, `cancel { id }` (taxa não devolvida), `request-create { kind, refId, amount, price }` (pedido de compra com gold em
     custódia), `request-sell { id, quantity }`, `request-cancel`, `blacklist-add`/`blacklist-remove`.
   Resposta: a janela só relê a lista — o script loga as chaves em `mercado-compra { resposta }`.

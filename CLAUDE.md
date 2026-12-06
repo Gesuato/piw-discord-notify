@@ -137,7 +137,9 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   lê com o ciclo ligado mesmo sem pedidos): `marketFlipRun` 1) compra o item em DIAMONDS até o preço; 2) sobrou item barato → `GET
   /api/game/shop` (gold) e compra diamond (anúncio kind `diamonds` em GOLD) só o que falta, e SÓ com lucro (`marketFlipProfit` = venda × 0,97
   − buyMax × diamondMax > 0); repete 1; 3) mochila por `GET /api/game/depot` e `sell { kind, refId, quantity: 1, price, currency:'GOLD' }`
-  UM por POST (quantidade 1 = preço igual se o servidor ler por unidade ou total; resposta do `sell` ainda NÃO vista), até 5 por leitura.
+  v3.72.1 (pedido do usuário em 06/12/2026: "10 Boss Token = 10 ofertas, quero 1"): UM anúncio com toda a quantidade acima de `marketFlipKeep`
+  (`MARKET_FLIP_LIST_MAX` 10.000). Preço é POR UNIDADE — confirmado no bundle de 06/12/2026: a janela manda `sell { quantity, price }`, mostra
+  total = quantidade × preço e "preço/unidade" na confirmação (até a v3.72.0 era 1 unidade por POST, até 5 por leitura).
   Reservas `marketKeepGold`/`marketKeepDiamonds` valem; até 10 compras por leitura. `marketFlipKeepsItem` tira o item da venda no NPC e do
   guardar. Logs `mercado-ciclo { fase: compra|anuncio|fim|item }`, `mercado-ciclo-erro`; histórico da aba marca anúncios (`venda: true`).
   Caso 13 do `test/market.test.js`. v3.71.0 (pedido do usuário em 04/12/2026): o preço de venda do painel é o MÍNIMO — anuncia pelo menor

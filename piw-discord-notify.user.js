@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.72.0
+// @version      3.72.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.72.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.72.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -1496,12 +1496,12 @@
     //      em 04/12/2026: "o preço que eu colocar deve ser o mínimo; se tiver mais caro, o mais barato do mercado − 1 gold"):
     //      `marketFlipSellPrice` é o PISO — preço = menor anúncio de OUTRO jogador em gold − 1, nunca abaixo do piso; sem
     //      concorrente ou concorrente no piso/abaixo = o piso (`marketFlipListPrice`). Anúncios já feitos não são remarcados.
-    //      `sell { kind, refId, quantity: 1, price, currency: 'GOLD' }`, UM anúncio de 1 unidade por POST — com quantidade 1 o preço é o
+    //      `sell { kind, refId, quantity, price, currency: 'GOLD' }` (v3.72.1: UM anúncio com a quantidade toda; até a v3.72.0 era 1 unidade por POST — com quantidade 1 o preço é o
     //      mesmo se o servidor ler por unidade ou pelo total (resposta do `sell` ainda NÃO vista no log: `mercado-ciclo { resposta }`).
-    //      Até MARKET_FLIP_LIST_PER_SCAN anúncios por leitura.
+    //      e até 5 anúncios por leitura).
     // O gold da venda chega quando alguém compra; a leitura seguinte usa o gold novo. O item do ciclo fica fora da venda no NPC e do
     // guardar na cidade (`marketFlipKeepsItem`).
-    const MARKET_FLIP_LIST_PER_SCAN = 5;
+    const MARKET_FLIP_LIST_MAX = 10000;   // v3.72.1: unidades num anúncio só (o slider da janela vai até 10.000)
     const MARKET_FLIP_MAX_BUYS = 10;       // compras (item + diamond) por leitura
     const MARKET_FLIP_FEE = 0.97;
     const MARKET_DEPOT_URL = '/api/game/depot';
@@ -1621,7 +1621,7 @@
                 if (comprou > 0) await comprarItens();
             }
         }
-        // 3) anunciar o item da mochila, 1 unidade por anúncio
+        // 3) anunciar o item da mochila: um anúncio só com tudo que passa da reserva (v3.72.1)
         if (r.kind === 'item' && !(marketNextAt > Date.now() && parou)) {
             try {
                 const dep = await gameApi(MARKET_DEPOT_URL);
@@ -1629,27 +1629,30 @@
                 const it = inv.find(i => Number(i?.id ?? i?.itemId) === r.refId);
                 st.naMochila = marketFlipNum(it?.quantity);
             } catch (err) { logEvent('mercado-ciclo-erro', { fase: 'mochila', erro: String(err?.message || err), motivo }); }
-            const n = st.naMochila == null ? 0 : Math.min(MARKET_FLIP_LIST_PER_SCAN, st.naMochila - marketFlipKeep());
+            const n = st.naMochila == null ? 0 : Math.min(MARKET_FLIP_LIST_MAX, st.naMochila - marketFlipKeep());
             // v3.71.1: o log de 05/12/2026 mostrava "nada a fazer" com 13 na mochila e nenhum anúncio, sem dizer o porquê
             if (st.naMochila > 0 && n <= 0) st.avisos.push(`${fmtNumBR(st.naMochila)} na mochila e o campo "deixar na mochila" é ${fmtNumBR(marketFlipKeep())}: nada para anunciar`);
-            for (let i = 0; i < n; i++) {
-                const body = { action: 'sell', kind: r.kind, refId: r.refId, quantity: 1, price: venda, currency: 'GOLD' };
+            // v3.72.1 (pedido do usuário em 06/12/2026: "10 Boss Token = 10 ofertas; quero 1 só"): UM anúncio com a quantidade toda.
+            // O preço é POR UNIDADE (bundle de 06/12/2026: a janela manda `sell { quantity, price }` e mostra "total = quantidade × preço"
+            // e "preço/unidade" na confirmação), então N unidades no mesmo anúncio valem o mesmo que N anúncios de 1.
+            if (n > 0) {
+                const body = { action: 'sell', kind: r.kind, refId: r.refId, quantity: n, price: venda, currency: 'GOLD' };
                 let resp, erro = null;
                 try { resp = await gameApi(MARKET_ACTION_URL, { method: 'POST', body: JSON.stringify(body) }); }
                 catch (err) { erro = String(err?.message || err); }
                 if (!erro && resp && resp.ok === false) erro = String(resp.error || resp.message || 'o jogo recusou o anúncio');
                 if (erro) {
-                    logEvent('mercado-ciclo-erro', { fase: 'anuncio', item: r.name, preco: venda, erro, motivo });
-                    marketHistAdd({ item: r.name, qtd: 0, pedido: 1, preco: venda, moeda: 'gold', total: 0, venda: true, erro });
+                    logEvent('mercado-ciclo-erro', { fase: 'anuncio', item: r.name, quantidade: n, preco: venda, erro, motivo });
+                    marketHistAdd({ item: r.name, qtd: 0, pedido: n, preco: venda, moeda: 'gold', total: 0, venda: true, erro });
                     st.avisos.push(`anúncio recusado: ${erro}`);
                     if (marketIsLimit(erro)) marketNextAt = Date.now() + MARKET_BACKOFF_MS;
-                    break;
+                } else {
+                    if (resp && resp.gold != null) marketNoteGold(resp.gold);
+                    st.anuncios += n;
+                    if (st.meusAnuncios != null) st.meusAnuncios += n;
+                    logEvent('mercado-ciclo', { fase: 'anuncio', item: r.name, refId: r.refId, quantidade: n, preco: venda, total: n * venda, piso, menorOutro: st.menorVenda, gold: marketGold, motivo, resposta: marketRespSummary(resp) });
+                    marketHistAdd({ item: r.name, qtd: n, pedido: n, preco: venda, moeda: 'gold', total: n * venda, venda: true });
                 }
-                if (resp && resp.gold != null) marketNoteGold(resp.gold);
-                st.anuncios++;
-                if (st.meusAnuncios != null) st.meusAnuncios++;
-                logEvent('mercado-ciclo', { fase: 'anuncio', item: r.name, refId: r.refId, preco: venda, piso, menorOutro: st.menorVenda, gold: marketGold, motivo, resposta: marketRespSummary(resp) });
-                marketHistAdd({ item: r.name, qtd: 1, pedido: 1, preco: venda, moeda: 'gold', total: venda, venda: true });
             }
             if (st.naMochila != null) st.naMochila = Math.max(0, st.naMochila - st.anuncios);
         }
