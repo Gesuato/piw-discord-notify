@@ -140,9 +140,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   v3.72.1 (pedido do usuário em 06/12/2026: "10 Boss Token = 10 ofertas, quero 1"): UM anúncio com toda a quantidade acima de `marketFlipKeep`
   (`MARKET_FLIP_LIST_MAX` 10.000). Preço é POR UNIDADE — confirmado no bundle de 06/12/2026: a janela manda `sell { quantity, price }`, mostra
   total = quantidade × preço e "preço/unidade" na confirmação (até a v3.72.0 era 1 unidade por POST, até 5 por leitura).
-  v3.72.2 (pedido do usuário em 06/12/2026: "deve comprar o diamante mesmo não tendo o boss token"): `cfg.marketFlipDiamondStock` (painel
-  "manter N diamonds no saldo", padrão 5, 0 = só o que falta) — o passo 2 compra diamond SEM item barato até o saldo chegar lá (mesmas travas
-  de preço, lucro e reserva); antes só comprava com token ≤ `marketFlipBuyMax` à venda e o token a 1 💎 sumia entre leituras. Caso 13 do teste.
+  (A v3.72.2 comprou diamond sem token barato até um estoque; o usuário pediu para VOLTAR a comprar diamond só o que falta — removido na v3.73.0.)
+  v3.73.0 (pedido do usuário em 06/12/2026: "Boss Token por 8 milhões: comprar e colocar pelo preço do mercado"): `cfg.marketFlipBuyGold`
+  (painel "Comprar também em gold por até", 0 = só em diamonds) — passo 2b compra o item anunciado em GOLD (de outros) até
+  `marketFlipGoldCap` = min(teto, mínimo de venda × 0,97 − 1), nunca no prejuízo; depois o preço do anúncio é recalculado pelo mais barato
+  que SOBROU − 1 (nunca abaixo do mínimo). `marketFlipReady` aceita só a compra em gold. Caso 13 do teste.
   Reservas `marketKeepGold`/`marketKeepDiamonds` valem; até 10 compras por leitura. `marketFlipKeepsItem` tira o item da venda no NPC e do
   guardar. Logs `mercado-ciclo { fase: compra|anuncio|fim|item }`, `mercado-ciclo-erro`; histórico da aba marca anúncios (`venda: true`).
   Caso 13 do `test/market.test.js`. v3.71.0 (pedido do usuário em 04/12/2026): o preço de venda do painel é o MÍNIMO — anuncia pelo menor

@@ -311,13 +311,31 @@ const base = () => ({ marketEnabled: true, marketEveryMin: 3, marketKeepGold: 0,
         const { api: b, state: s2 } = loadMarketModule(c2, { items, api: (url) => url.startsWith('/api/game/market?') ? { listings, mine: [] } : url === '/api/game/diamonds' ? { diamonds: 0 } : url === '/api/game/depot' ? { inventory: [] } : { ok: true } });
         await b.marketScan('teste');
         assert(!s2.calls.some(c => c.body && c.body.kind === 'diamonds') && /sem lucro/.test(b.marketFlipStatus(c2)), 'sem lucro: nada de diamond: ' + b.marketFlipStatus(c2));
-        // v3.72.2: sem item barato (só a 2 💎), compra diamond até o estoque do painel
-        const c5 = Object.assign({}, cfg, { marketFlipDiamondStock: 3 });
-        const caros = listings.filter(l => !(l.kind === 'item' && String(l.currency).toUpperCase() === 'DIAMONDS' && Number(l.price) <= 1));
-        const { api: e5, state: s5 } = loadMarketModule(c5, { items, api: (url, opts) => url.startsWith('/api/game/market?') ? { listings: caros, mine: [] } : url === '/api/game/diamonds' ? { diamonds: 1 } : url === '/api/game/shop' ? { gold: 500000000 } : url === '/api/game/depot' ? { inventory: [] } : (() => { const b = JSON.parse(opts.body); return { ok: true, bought: b.quantity }; })() });
+        // v3.73.0: compra em gold até o teto (abaixo do mínimo − 3%) e anuncia pelo mais barato que SOBROU − 1
+        const c5 = Object.assign({}, cfg, { marketFlipBuyMax: 0, marketFlipDiamondMax: 0, marketFlipSellPrice: 9000000, marketFlipBuyGold: 8000000, marketFlipKeep: 0 });
+        const l5 = [
+            { id: 'G1', kind: 'item', refId: 70000, name: 'Bronze Boss Token', price: 7900000, currency: 'GOLD', quantity: 2 },
+            { id: 'G2', kind: 'item', refId: 70000, name: 'Bronze Boss Token', price: 9500000, currency: 'GOLD', quantity: 1 },
+            { id: 'G3', kind: 'item', refId: 70000, name: 'Bronze Boss Token', price: 9600000, currency: 'GOLD', quantity: 4 },
+        ];
+        let bag5 = 0;
+        const { api: e5, state: s5 } = loadMarketModule(c5, { items, api: (url, opts) => {
+            if (url.startsWith('/api/game/market?')) return { listings: l5, mine: [] };
+            if (url === '/api/game/diamonds') return { diamonds: 0 };
+            if (url === '/api/game/shop') return { gold: 100000000 };
+            if (url === '/api/game/depot') return { inventory: [{ id: 70000, quantity: bag5 }] };
+            const b = JSON.parse(opts.body); if (b.action === 'buy-stack') bag5 += b.quantity; return { ok: true, bought: b.quantity };
+        } });
+        assert(e5.marketFlipOn(c5), 'só gold já liga o ciclo');
         await e5.marketScan('teste');
-        const dia5 = s5.calls.filter(x => x.body && x.body.kind === 'diamonds');
-        assert(dia5.length === 1 && dia5[0].body.quantity === 2 && !s5.calls.some(x => x.body && x.body.kind === 'item' && x.body.action === 'buy-stack'), 'estoque: 2 diamonds (tinha 1, manter 3), nenhum token: ' + JSON.stringify(s5.calls.map(x => x.body)));
+        const b5 = s5.calls.filter(x => x.body && x.body.action === 'buy-stack'), v5 = s5.calls.filter(x => x.body && x.body.action === 'sell');
+        assert(b5.length === 1 && b5[0].body.currency === 'GOLD' && b5[0].body.price === 7900000 && b5[0].body.quantity === 2, 'compra só a pilha de 7,9M (9,5M passa do teto 8M): ' + JSON.stringify(b5.map(x => x.body)));
+        assert(v5.length === 1 && v5[0].body.quantity === 2 && v5[0].body.price === 9499999, 'anuncia os 2 pelo que sobrou (9,5M) − 1, acima do mínimo 9M: ' + JSON.stringify(v5.map(x => x.body)));
+        // teto acima do mínimo − 3% = não compra
+        const c6 = Object.assign({}, c5, { marketFlipBuyGold: 9000000, marketFlipSellPrice: 8000000 });
+        const { api: e6, state: s6 } = loadMarketModule(c6, { items, api: (url) => url.startsWith('/api/game/market?') ? { listings: l5, mine: [] } : url === '/api/game/diamonds' ? { diamonds: 0 } : url === '/api/game/shop' ? { gold: 100000000 } : url === '/api/game/depot' ? { inventory: [] } : { ok: true } });
+        await e6.marketScan('teste');
+        assert(s6.calls.filter(x => x.body && x.body.action === 'buy-stack').every(x => x.body.price <= Math.floor(8000000 * 0.97) - 1), 'nunca compra acima do mínimo − 3%: ' + JSON.stringify(s6.calls.map(x => x.body)));
         // anúncio recusado: para e registra
         const c3 = Object.assign({}, cfg, { marketFlipDiamondMax: 0, marketFlipKeep: 0 });
         const { api: c, state: s3 } = loadMarketModule(c3, { items, api: (url, opts) => url.startsWith('/api/game/market?') ? { listings: [], mine: [] } : url === '/api/game/diamonds' ? { diamonds: 0 } : url === '/api/game/depot' ? { inventory: [{ id: 70000, quantity: 3 }] } : { ok: false, error: 'Taxa insuficiente' } });
