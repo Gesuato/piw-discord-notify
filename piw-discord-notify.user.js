@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.72.1
+// @version      3.72.2
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.72.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.72.2';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -63,6 +63,7 @@
         marketFlipSellPrice: 0,    // gold por unidade do anúncio
         marketFlipDiamondMax: 0,   // gold por diamond (compra diamond por até isto; 0 = não compra diamond)
         marketFlipKeep: 0,         // unidades do item que ficam na mochila (nunca anunciadas)
+        marketFlipDiamondStock: 5, // v3.72.2: diamonds que ficam no saldo comprados ANTES de aparecer item barato (0 = só compra o que falta)
         sellEnabled: false,     // vender drops marcados da hunt atual periodicamente
         sellEveryMin: 10,       // intervalo mínimo da venda automática (minutos)
         sellEveryMaxMin: 0,     // intervalo máximo; 0 ou <= mínimo = intervalo fixo. Entre os dois é sorteado
@@ -1492,6 +1493,9 @@
     //   2) sobrou item barato e faltou diamond: lê o gold (`GET /api/game/shop` -> { gold }) e compra diamond (anúncio kind 'diamonds' em
     //      GOLD) por até `marketFlipDiamondMax` cada, só o que falta para o item barato que sobrou (reserva `marketKeepGold`) — e SÓ se o
     //      ciclo dá lucro (diamond × preço do item < venda × 97%, taxa do mercado 2–3%); depois repete o passo 1;
+    //      v3.72.2 (pedido do usuário em 06/12/2026: "o script deve comprar o diamante mesmo não tendo o boss token"): também compra
+    //      diamond SEM item barato até o saldo chegar a `marketFlipDiamondStock` (estoque; mesmas travas de preço, lucro e reserva), para
+    //      pegar o item na hora em que ele aparecer;
     //   3) anuncia o item da mochila (`GET /api/game/depot` -> inventory, menos `marketFlipKeep`) em gold. v3.71.0 (pedido do usuário
     //      em 04/12/2026: "o preço que eu colocar deve ser o mínimo; se tiver mais caro, o mais barato do mercado − 1 gold"):
     //      `marketFlipSellPrice` é o PISO — preço = menor anúncio de OUTRO jogador em gold − 1, nunca abaixo do piso; sem
@@ -1512,6 +1516,7 @@
     function marketFlipSellPrice(d) { return marketFlipNum((d || cfg).marketFlipSellPrice); }
     function marketFlipDiaMax(d) { return marketFlipNum((d || cfg).marketFlipDiamondMax); }
     function marketFlipKeep(d) { return marketFlipNum((d || cfg).marketFlipKeep); }
+    function marketFlipDiaStock(d) { return marketFlipNum((d || cfg).marketFlipDiamondStock); }
     // v3.71.0: preço do anúncio = menor concorrente − 1, com o preço do painel como mínimo.
     function marketFlipListPrice(piso, menorOutro) { return menorOutro != null && menorOutro - 1 > piso ? menorOutro - 1 : piso; }
     function marketFlipReady(d) { d = d || cfg; return Boolean(String(d.marketFlipItem || '').trim()) && marketFlipBuyMax(d) > 0 && marketFlipSellPrice(d) > 0; }
@@ -1599,15 +1604,17 @@
             }
         };
         await comprarItens();
-        // 2) diamond em gold, só o que falta para o item barato que sobrou
+        // 2) diamond em gold: o que falta para o item barato que sobrou, ou (v3.72.2) até o estoque do painel mesmo sem item barato
         const custoFalta = () => itens.filter(c => c.price <= buyMax).reduce((a, c) => a + c.buyable * c.price, 0);
-        if (!parou && diaMax > 0 && custoFalta() > 0 && buys < MARKET_FLIP_MAX_BUYS) {
+        const estoque = marketFlipDiaStock();
+        const estoqueFalta = () => marketDiamonds == null ? 0 : Math.max(0, estoque - marketDiamonds);
+        if (!parou && diaMax > 0 && (custoFalta() > 0 || estoqueFalta() > 0) && buys < MARKET_FLIP_MAX_BUYS) {
             const lucro = marketFlipProfit();
             if (!(lucro > 0)) st.avisos.push('sem lucro (diamond × preço do item ≥ venda − 3%): não compro diamond');
             else {
                 try { const sj = await gameApi(MARKET_SHOP_URL); marketNoteGold(sj?.gold); }
                 catch (err) { logEvent('mercado-ciclo-erro', { fase: 'gold', erro: String(err?.message || err), motivo }); }
-                let falta = Math.max(0, custoFalta() - Math.max(0, (marketDiamonds || 0) - marketKeepDiamonds()));
+                let falta = Math.max(custoFalta() - Math.max(0, (marketDiamonds || 0) - marketKeepDiamonds()), estoqueFalta(), 0);
                 let comprou = 0;
                 for (const c of diamonds) {
                     if (falta <= 0 || parou || buys >= MARKET_FLIP_MAX_BUYS || c.price > diaMax) break;
@@ -12716,9 +12723,9 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <h3>🔁 Revenda em ciclo <span class="spacer"></span><label class="dn-toggle"><input id="pg-dn-flip" type="checkbox"><span class="sw"></span>Ligar</label></h3>
                         <div class="dn-inline">Item <input id="pg-dn-flip-item" class="dn-input" type="text" placeholder="Bronze Boss Token" spellcheck="false"></div>
                         <div class="dn-inline">Comprar por até <input id="pg-dn-flip-buy" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="1"> diamonds · anunciar por no mínimo <input id="pg-dn-flip-sell" class="dn-input" type="text" placeholder="109.999.999" spellcheck="false" title="Anuncia pelo mais barato do mercado − 1 gold, nunca abaixo deste valor"> gold <span class="dn-hint">(mais barato do mercado − 1)</span></div>
-                        <div class="dn-inline">Comprar diamond por até <input id="pg-dn-flip-dia" class="dn-input" type="text" placeholder="7.000.000" spellcheck="false"> gold · deixar <input id="pg-dn-flip-keep" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="0"> na mochila</div>
+                        <div class="dn-inline">Comprar diamond por até <input id="pg-dn-flip-dia" class="dn-input" type="text" placeholder="7.000.000" spellcheck="false"> gold · manter <input id="pg-dn-flip-stock" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="5" title="Compra diamond mesmo sem item barato até ter este saldo (0 = só compra o que falta para o item barato)"> diamonds no saldo · deixar <input id="pg-dn-flip-keep" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="0"> na mochila</div>
                         <div class="dn-status"><span>🔁</span><span id="pg-dn-flip-status"></span></div>
-                        <p class="dn-help">A cada leitura do mercado (mesmo intervalo dos pedidos acima): 1) compra o item em diamonds por até o preço; 2) se ainda tem item barato e acabou o diamond, compra diamond com gold por até o preço (só o que falta, e só se o ciclo dá lucro: diamond × preço do item menor que a venda menos 3% de taxa); 3) anuncia o item da mochila pelo preço de venda, 1 unidade por anúncio (até 5 por leitura). O gold da venda entra quando alguém compra e a leitura seguinte usa. As reservas de gold e diamonds acima valem. Preços em gold aceitam 109.999.999, 110m, 7k. O item do ciclo não é vendido no NPC nem guardado na família. Avisos no canal de Alertas.</p>
+                        <p class="dn-help">A cada leitura do mercado (mesmo intervalo dos pedidos acima): 1) compra o item em diamonds por até o preço; 2) compra diamond com gold por até o preço: o que falta para o item barato e, mesmo sem item barato, até ter o saldo de "manter" (só se o ciclo dá lucro: diamond × preço do item menor que a venda menos 3% de taxa); 3) anuncia o item da mochila pelo preço de venda, tudo num anúncio só (preço por unidade). O gold da venda entra quando alguém compra e a leitura seguinte usa. As reservas de gold e diamonds acima valem. Preços em gold aceitam 109.999.999, 110m, 7k. O item do ciclo não é vendido no NPC nem guardado na família. Avisos no canal de Alertas.</p>
                     </div>
                 </section>
                 <section class="dn-pane" data-pane="farm" hidden>
@@ -13098,6 +13105,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 marketFlipSellPrice: marketParsePrice($('#pg-dn-flip-sell').value),
                 marketFlipDiamondMax: marketParsePrice($('#pg-dn-flip-dia').value),
                 marketFlipKeep: Math.max(0, parseInt($('#pg-dn-flip-keep').value, 10) || 0),
+                marketFlipDiamondStock: Math.max(0, parseInt($('#pg-dn-flip-stock').value, 10) || 0),
                 mentionUserId: $('#pg-dn-mention').value.trim(),
                 cooldownSeconds: Math.max(0, parseInt($('#pg-dn-cooldown').value, 10) || 0),
                 debug: $('#pg-dn-debug').checked,
@@ -14187,6 +14195,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-flip-sell').value = Number(cfg.marketFlipSellPrice) ? fmtNumBR(cfg.marketFlipSellPrice) : '';
             $('#pg-dn-flip-dia').value = Number(cfg.marketFlipDiamondMax) ? fmtNumBR(cfg.marketFlipDiamondMax) : '';
             $('#pg-dn-flip-keep').value = Number(cfg.marketFlipKeep) || 0;
+            $('#pg-dn-flip-stock').value = Number(cfg.marketFlipDiamondStock) || 0;
             $('#pg-dn-sell').checked = Boolean(cfg.sellEnabled);
             $('#pg-dn-sell-rule').checked = Boolean(cfg.sellRule);
             $('#pg-dn-sell-rule-max').value = sellRuleMaxPrice(cfg);
@@ -14389,7 +14398,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const ligouGuild = guildRouteOn(draft) && !guildRouteOn(cfg);
             const ligouFarm = draft.farmEnabled && !cfg.farmEnabled;
             const farmAntes = JSON.stringify([cfg.farmEnabled, farmList(cfg).map(e => [e.item, farmQty(e), e.hunt])]);
-            const marketAntes = JSON.stringify([cfg.marketEnabled, cfg.marketFlipEnabled, cfg.marketFlipItem, cfg.marketFlipBuyMax, cfg.marketFlipSellPrice, cfg.marketFlipDiamondMax, cfg.marketFlipKeep, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])]);   // v3.53.0
+            const marketAntes = JSON.stringify([cfg.marketEnabled, cfg.marketFlipEnabled, cfg.marketFlipItem, cfg.marketFlipBuyMax, cfg.marketFlipSellPrice, cfg.marketFlipDiamondMax, cfg.marketFlipKeep, cfg.marketFlipDiamondStock, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])]);   // v3.53.0
             const clanAntes = JSON.stringify([cfg.clanEnabled, cfg.clanRoute, cfg.clanKey]);
             const profAntes = JSON.stringify([cfg.profRankupEnabled, cfg.profRoute, cfg.profFromDepot, cfg.profFromFamily]);   // v3.52.0
             const ligouProf = draft.profRoute && !cfg.profRoute;
@@ -14447,7 +14456,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 if (!guildRouteOn() && guildTarget) guildReturn('rota da guild desligada');
                 if (guildOn()) setTimeout(() => guildRequest('salvar'), 500);
             }
-            if (JSON.stringify([cfg.marketEnabled, cfg.marketFlipEnabled, cfg.marketFlipItem, cfg.marketFlipBuyMax, cfg.marketFlipSellPrice, cfg.marketFlipDiamondMax, cfg.marketFlipKeep, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])]) !== marketAntes) { marketRearm(); if (marketOn() || marketFlipOn()) setTimeout(() => marketTick(), 500); }   // v3.53.0: mercado mudou: lê já
+            if (JSON.stringify([cfg.marketEnabled, cfg.marketFlipEnabled, cfg.marketFlipItem, cfg.marketFlipBuyMax, cfg.marketFlipSellPrice, cfg.marketFlipDiamondMax, cfg.marketFlipKeep, cfg.marketFlipDiamondStock, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])]) !== marketAntes) { marketRearm(); if (marketOn() || marketFlipOn()) setTimeout(() => marketTick(), 500); }   // v3.53.0: mercado mudou: lê já
             if (JSON.stringify([cfg.farmEnabled, farmList(cfg).map(e => [e.item, farmQty(e), e.hunt])]) !== farmAntes) { // farm mudou: esquece pulos e replaneja já
                 farmReset();
                 if (!farmOn() && (farmTarget || farmFrom)) farmReturn('farm desligado');

@@ -311,6 +311,13 @@ const base = () => ({ marketEnabled: true, marketEveryMin: 3, marketKeepGold: 0,
         const { api: b, state: s2 } = loadMarketModule(c2, { items, api: (url) => url.startsWith('/api/game/market?') ? { listings, mine: [] } : url === '/api/game/diamonds' ? { diamonds: 0 } : url === '/api/game/depot' ? { inventory: [] } : { ok: true } });
         await b.marketScan('teste');
         assert(!s2.calls.some(c => c.body && c.body.kind === 'diamonds') && /sem lucro/.test(b.marketFlipStatus(c2)), 'sem lucro: nada de diamond: ' + b.marketFlipStatus(c2));
+        // v3.72.2: sem item barato (só a 2 💎), compra diamond até o estoque do painel
+        const c5 = Object.assign({}, cfg, { marketFlipDiamondStock: 3 });
+        const caros = listings.filter(l => !(l.kind === 'item' && String(l.currency).toUpperCase() === 'DIAMONDS' && Number(l.price) <= 1));
+        const { api: e5, state: s5 } = loadMarketModule(c5, { items, api: (url, opts) => url.startsWith('/api/game/market?') ? { listings: caros, mine: [] } : url === '/api/game/diamonds' ? { diamonds: 1 } : url === '/api/game/shop' ? { gold: 500000000 } : url === '/api/game/depot' ? { inventory: [] } : (() => { const b = JSON.parse(opts.body); return { ok: true, bought: b.quantity }; })() });
+        await e5.marketScan('teste');
+        const dia5 = s5.calls.filter(x => x.body && x.body.kind === 'diamonds');
+        assert(dia5.length === 1 && dia5[0].body.quantity === 2 && !s5.calls.some(x => x.body && x.body.kind === 'item' && x.body.action === 'buy-stack'), 'estoque: 2 diamonds (tinha 1, manter 3), nenhum token: ' + JSON.stringify(s5.calls.map(x => x.body)));
         // anúncio recusado: para e registra
         const c3 = Object.assign({}, cfg, { marketFlipDiamondMax: 0, marketFlipKeep: 0 });
         const { api: c, state: s3 } = loadMarketModule(c3, { items, api: (url, opts) => url.startsWith('/api/game/market?') ? { listings: [], mine: [] } : url === '/api/game/diamonds' ? { diamonds: 0 } : url === '/api/game/depot' ? { inventory: [{ id: 70000, quantity: 3 }] } : { ok: false, error: 'Taxa insuficiente' } });
