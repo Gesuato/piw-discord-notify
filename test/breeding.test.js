@@ -614,6 +614,26 @@ function fakeApi(opts) {
             await flush();
             assert(!v.state.switches.some(s => s.origem === 'breeding-volta') && !v.api.breedHuntTarget && v.state.hooks.some(h => /fica caçando aqui/.test(h.content)) && v.state.logs.some(([k, d]) => k === 'breeding-caca' && d.fase === 'fica'), 'fica na hunt da espécie: ' + JSON.stringify(v.state.switches) + ' ' + JSON.stringify(v.state.hooks.map(h => h.content)));
         }
+        // v3.74.2: a volta vai para a Hunt padrão (aba Compras), não para a hunt de antes; sem padrão, origem de invasão/Raid não vale
+        {
+            const run = async (idleSlug, from) => {
+                const q = [];
+                const c = { breedEnabled: true, breedHuntFood: true, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false };
+                const m = loadBreedModule(c, { api: fakeApi({ box: { [TRONCO.id]: TRONCO } }).api, pokes: [LIDER, TRONCO, FRACA], queue: q, huntCatalog: HUNTS, huntSlug: from, levelCap: 365, idleSlug });
+                await m.api.breedTick(true); await flush();
+                m.api.setHuntSlug('donphan');
+                q.push({ id: 'z1', speciesId: 232, name: 'Donphan', quality: 1.40, ivTotal: 100, at: 0 });
+                m.api.breedHuntOnCapture({ id: 'z1', speciesId: 232, xp: 0, quality: 1.40, ivTotal: 100 });
+                await flush();
+                return m.state.switches.filter(s => s.origem === 'breeding-volta').map(s => s.slug);
+            };
+            const a = await run('ancient_pinsir', 'onix');
+            assert(a.length === 1 && a[0] === 'ancient_pinsir', 'volta para a hunt padrão: ' + JSON.stringify(a));
+            const b = await run(null, 'rocket_cerulean');
+            assert(b.length === 0, 'sem hunt padrão, origem na invasão não é destino: ' + JSON.stringify(b));
+            const c2 = await run(null, 'onix');
+            assert(c2.length === 1 && c2[0] === 'onix', 'sem hunt padrão, a hunt de antes ainda vale: ' + JSON.stringify(c2));
+        }
         // desiste depois de N capturas sem servir e volta
         const cfgG = { breedEnabled: true, breedHuntFood: true, breedHuntMax: 2, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false };
         const g = loadBreedModule(cfgG, { api: fakeApi({ box: { [TRONCO.id]: TRONCO } }).api, pokes: [LIDER, TRONCO, FRACA], huntCatalog: HUNTS, huntSlug: 'onix', levelCap: 365 });

@@ -445,6 +445,8 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   v3.74.1 (pedido do usuário): `cfg.breedHuntBack` (padrão LIGADO, "Voltar para a hunt de antes assim que a comida for encontrada").
   Desligado, comida encontrada (captura que serve ou o plano achando comida) só solta o alvo (log `breeding-caca { fase:'fica' }`) e a conta
   fica na hunt da espécie; desistir, desligar a caça e "sem hunt" voltam sempre.
+  v3.74.2 (pedido do usuário em 09/12/2026): a volta vai para a **Hunt padrão** da aba Compras (`cityIdleHunt`, `breedHuntBackTarget`),
+  não para a hunt de antes (podia ser a Daily ou a invasão); sem hunt padrão vale a de antes, nunca `rocket_`/`raid_`/`_boss`/`pesca`/hunt da Daily.
   v3.49.0 (mudança do JOGO, 26/10/2026, vista no outro PC: "Comida em criação … porém não tem nada sendo incubado" — cotação e última
   viagem falhando com "Os dois pais precisam estar na Breeding Box — separe-os na aba Breeding Box do Depósito"): o Depósito ganhou a
   aba 🥚 **Breeding Box** e só quem está nela cota/cruza no centro (`docs/mensagens-do-jogo.md` → "Breeding Box"). `pokes[].breedingBox`

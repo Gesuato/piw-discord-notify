@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.74.1
+// @version      3.74.2
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.74.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.74.2';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -147,7 +147,7 @@
         breedHuntFood: false,   // v3.74.0 ...caçar a espécie quando nenhuma comida servir: vai para a hunt dela, captura e volta quando uma captura serve
         breedHuntBall: 'auto',  // ...bola da caça: 'auto' = última usada (senão Poke Ball), id da bola, ou 'off' = não joga (Auto-Catch do jogo)
         breedHuntMax: 100,      // ...capturas da espécie sem nenhuma servir antes de desistir por 6 h; 0 = sem limite
-        breedHuntBack: true,    // v3.74.1 ...voltar para a hunt de antes assim que a comida for encontrada; desligado = fica caçando a espécie
+        breedHuntBack: true,    // v3.74.1 ...voltar assim que a comida for encontrada (v3.74.2: para a hunt padrão da aba Compras); desligado = fica caçando a espécie
         guildDonateGold: 0,     // v3.31.0 Guild (aba 🛡): gold a doar por dia para a próxima vaga (0 = não doa; o jogo limita a 500.000/dia por membro)
         guildDonateKeep: 0,     // ...gold que fica sempre na conta (não doa o que faria o saldo cair abaixo disto)
         guildTributeEnabled: false, // ...depositar o item do Tributo do Dia que estiver na mochila (o item fica fora da venda enquanto o tributo está aberto)
@@ -5017,6 +5017,17 @@
         const acima = todas.filter(h => h.level > cap).sort((a, b) => a.level - b.level)[0];
         return { motivo: acima && !todas.some(h => h.level <= cap) ? `a hunt de ${name} mais fraca é lv ${acima.level}, acima do time (lv ${cap})` : `a entrada nas hunts de ${name} não confirmou nesta sessão (salve a aba para tentar de novo)` };
     }
+    // v3.74.2 (pedido do usuário em 09/12/2026: "se a hunt anterior for daily ou invasão vai causar problema; melhor voltar direto para a
+    // hunt padrão"): o destino da volta é a "Hunt padrão" da aba Compras (`cityIdleHunt`, `idleDefaultSlug`); a hunt de antes só vale
+    // quando a padrão está vazia, e nunca se for invasão, Raid, arena de boss, pesca ou a hunt da Daily Kill.
+    function breedHuntBackTarget() {
+        const padrao = typeof idleDefaultSlug === 'function' ? idleDefaultSlug() : null;
+        if (padrao) return padrao;
+        const from = breedHuntFrom();
+        if (!from || /_boss$|^rocket_|^raid_|^pesca$/.test(from)) return null;
+        if (typeof daily !== 'undefined' && daily && daily.slug && normalize(daily.slug) === from) return null;
+        return from;
+    }
     function breedHuntBlocked() {
         if (typeof tripRunning !== 'undefined' && tripRunning) return 'esperando a viagem à cidade acabar';
         if (typeof healBusy === 'function' && healBusy()) return 'esperando a cura na Nurse Joy acabar';
@@ -5055,7 +5066,7 @@
             return;
         }
         const alvo = breedHuntTarget;
-        const volta = breedHuntFrom() || (typeof idleDefaultSlug === 'function' ? idleDefaultSlug() : null);
+        const volta = breedHuntBackTarget();
         breedHuntTarget = null; breedHuntSentFor = null;
         breedHuntSetFrom(null);
         const atual = breedHuntSlug();
@@ -5113,7 +5124,7 @@
                     postWebhook('alert', {
                         content: `🥚🎯 ${who ? `**${who}**` : 'Sua conta'}: nenhuma comida serve para **${need.name}** (Q ${breedQ(need.q)}, IV ${need.iv}) — indo caçar ${need.name} em **${h.slug}** (lv ${h.level})`,
                         username: 'Poke Idle World',
-                        embeds: [{ title: 'Breeding: caçando comida', description: `${who ? `Conta: ${who}\n` : ''}Linhagem ${need.idx}: ${need.name} Q ${breedQ(need.q)} · IV ${need.iv}\nServe captura com Q de ${breedQ(need.q - BREED_Q_GAP)} a ${breedQ(need.q)} e IV abaixo de ${need.iv}${breedFoodIvMax() ? ` e de ${breedFoodIvMax()}` : ''}.\nVolta para a hunt de antes quando uma captura servir${max ? ` (ou desiste por 6 h depois de ${max} capturas sem servir)` : ''}.\nEm ${new Date().toLocaleString('pt-BR')}`, color: 0x5865f2 }],
+                        embeds: [{ title: 'Breeding: caçando comida', description: `${who ? `Conta: ${who}\n` : ''}Linhagem ${need.idx}: ${need.name} Q ${breedQ(need.q)} · IV ${need.iv}\nServe captura com Q de ${breedQ(need.q - BREED_Q_GAP)} a ${breedQ(need.q)} e IV abaixo de ${need.iv}${breedFoodIvMax() ? ` e de ${breedFoodIvMax()}` : ''}.\nVolta para a hunt padrão (aba Compras) quando uma captura servir${max ? ` (ou desiste por 6 h depois de ${max} capturas sem servir)` : ''}.\nEm ${new Date().toLocaleString('pt-BR')}`, color: 0x5865f2 }],
                     }, { evento: 'breeding-caca', especie: need.name });
                 }
                 breedNotify();
@@ -5183,7 +5194,7 @@
             logEvent('breeding-caca', { fase: 'achou', id: p.id, quality: p.quality, ivTotal: p.ivTotal, especie: need.name, linhagem: need.idx, hunt: breedHuntSlug() || null });
             breedHuntNeed = null;
             const fica = !breedHuntBackOn();
-            const volta = fica ? null : (breedHuntFrom() || (typeof idleDefaultSlug === 'function' ? idleDefaultSlug() : null));
+            const volta = fica ? null : breedHuntBackTarget();
             postWebhook('alert', {
                 content: `🥚🎯 ${who ? `**${who}**` : 'Sua conta'} capturou comida para **${need.name}**: Q ${breedQ(p.quality)}, IV ${p.ivTotal}${breedHuntTarget && volta ? ` — voltando para ${volta}` : (breedHuntTarget && fica ? ' — fica caçando aqui' : '')}`,
                 username: 'Poke Idle World',
@@ -5224,8 +5235,8 @@
         const rec = need ? breedHuntRecFor(need.speciesId, true) : null;
         const max = breedHuntMax(d);
         const cnt = rec && rec.n ? ` · ${rec.n}${max ? `/${max}` : ''} capturas sem servir` : '';
-        const from = breedHuntFrom();
-        if (breedHuntTarget && need) return `🎯 Caçando comida: ${breedHuntTarget.especie} em ${breedHuntTarget.slug} lv${breedHuntTarget.level}${cnt}${breedHuntWait ? ` · ${breedHuntWait}` : ''}${from ? ` · volta para ${from}` : ''}`;
+        const from = breedHuntBackTarget();
+        if (breedHuntTarget && need) return `🎯 Caçando comida: ${breedHuntTarget.especie} em ${breedHuntTarget.slug} lv${breedHuntTarget.level}${cnt}${breedHuntWait ? ` · ${breedHuntWait}` : ''}${from ? ` · volta para ${from}` : ' · ⚠ sem hunt de volta: preencha a Hunt padrão (Compras → Parada na cidade)'}`;
         if (need) return `🎯 Caça da comida: ${need.name} sem comida · ${breedHuntWait || 'vai na próxima checagem (1 min)'}${cnt}`;
         return '🎯 Caça da comida ligada · nenhuma linhagem sem comida agora';
     }
@@ -13005,8 +13016,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <label class="dn-toggle"><input id="pg-dn-breed-family" type="checkbox"><span class="sw"></span>Pegar da família também <span class="dn-hint">(comida e stones; a retirada acontece na viagem à cidade)</span></label>
                         <label class="dn-toggle"><input id="pg-dn-breed-double" type="checkbox"><span class="sw"></span>Dobrar stones <span class="dn-hint">(40 em vez de 20; 5% de chance de +1 IV no filho)</span></label>
                         <label class="dn-toggle"><input id="pg-dn-breed-foodbreed" type="checkbox"><span class="sw"></span>Criar comida quando nenhuma servir <span class="dn-hint">(cruza o melhor da espécie abaixo da faixa com um mais fraco, geração a geração, até a quality dele entrar na faixa de quem sobe; cada ovo custa gold + stones e usa o slot que quem sobe não está usando)</span></label>
-                        <label class="dn-toggle"><input id="pg-dn-breed-hunt" type="checkbox"><span class="sw"></span>Caçar a espécie quando nenhuma comida servir <span class="dn-hint">(vai para a hunt da espécie de quem sobe, até o nível do time, captura e volta para a hunt de antes quando uma captura servir; o cruzamento sai na viagem seguinte)</span></label>
-                        <label class="dn-toggle"><input id="pg-dn-breed-hunt-back" type="checkbox"><span class="sw"></span>Voltar para a hunt de antes assim que a comida for encontrada <span class="dn-hint">(desligado = fica na hunt da espécie caçando; desistir ou desligar a caça voltam sempre)</span></label>
+                        <label class="dn-toggle"><input id="pg-dn-breed-hunt" type="checkbox"><span class="sw"></span>Caçar a espécie quando nenhuma comida servir <span class="dn-hint">(vai para a hunt da espécie de quem sobe, até o nível do time, captura e volta para a Hunt padrão da aba Compras quando uma captura servir; o cruzamento sai na viagem seguinte)</span></label>
+                        <label class="dn-toggle"><input id="pg-dn-breed-hunt-back" type="checkbox"><span class="sw"></span>Voltar para a hunt padrão assim que a comida for encontrada <span class="dn-hint">(a "Hunt padrão" de Compras → Parada na cidade; vazia = a hunt de antes, nunca invasão/Raid/boss/daily; desligado = fica na hunt da espécie caçando; desistir ou desligar a caça voltam sempre)</span></label>
                         <div class="dn-inline">Bola da caça <select id="pg-dn-breed-hunt-ball" class="dn-select"><option value="auto">A última usada (senão Poke Ball)</option>${Object.entries(BALL_NAMES).map(([id, n]) => `<option value="${id}">${n}</option>`).join('')}<option value="off">Não jogar (Auto-Catch do jogo)</option></select> · desiste por 6 h depois de <input id="pg-dn-breed-hunt-max" class="dn-input dn-input--sm" type="number" min="0" max="5000"> capturas sem servir <span class="dn-hint">(0 = nunca desiste)</span></div>
                         <div class="dn-inline">Só vira comida quem já tem quality a partir de <input id="pg-dn-breed-foodminq" class="dn-input dn-input--sm" type="number" min="0" step="0.01" placeholder="0 = qualquer"> <span class="dn-hint">(ex.: 1,7 — quem está abaixo não é escolhido para virar comida; evita gastar gold e stones subindo um Q baixo por dezenas de gerações)</span></div>
                         <div class="dn-status col" id="pg-dn-breed-food"></div>
