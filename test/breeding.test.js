@@ -767,6 +767,15 @@ function fakeApi(opts) {
             await g.api.breedHuntTick();
             assert(g.state.switches.filter(x => x.slug === 'geodude').length === 1, 'com o box cobrindo, não volta a caçar');
         }
+        // v3.80.0: comida acima do que a captura dá (quem sobe 1,96 → comida ≥ 1,81 > 1,8): não sai para caçar
+        {
+            const HG = [{ slug: 'geodude', name: 'Geodude', level: 10, area: 'kanto', speciesId: 74 }];
+            const g = loadBreedModule({ breedEnabled: false, breedSupply: 'comida geodude 1.960 181 150 1.995', breedSupplyStock: 2, breedSupplyHunt: true, breedHuntBall: 'auto', breedHuntMax: 5 },
+                { pokes: [LIDER], queue: [], family: { pokes: [], items: [] }, huntCatalog: HG, huntSlug: 'ancient_pinsir', idleSlug: 'ancient_pinsir', levelCap: 400 });
+            await g.api.breedHuntTick();
+            assert(g.state.switches.length === 0, 'Q 1,96 não caça: ' + JSON.stringify(g.state.switches));
+            assert(/captura não passa de 1.8/.test(g.api.breedHuntLine()), 'painel explica: ' + g.api.breedHuntLine());
+        }
         // sem pedido: desligado
         const m0 = loadBreedModule({ breedEnabled: false, breedSupply: '', breedSupplyStock: 5 }, { pokes: [LIDER, A] });
         assert(!m0.api.breedSupplyOn() && m0.api.breedSupplyWantedIds().size === 0, 'sem pedido = desligado');

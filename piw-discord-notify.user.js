@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.79.0
+// @version      3.80.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.79.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.80.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -4141,6 +4141,7 @@
     const BREED_HUNT_RETRY_MS = 3 * 60 * 1000;     // v3.36.3: falhou porque a conta estava na hunt: tenta de novo depois disso
     const BREED_Q_GAP = 0.15;                      // o jogo exige diferença de quality ≤ 0,15 no breed normal
     const BREED_Q_EPS = 0.0005;
+    const BREED_WILD_MAX_Q = 1.8;                  // v3.80.0: captura nunca passa disso (usuário, 09/12/2026)
     const BREED_Q_STEP = 0.01;                     // Δ esperado por cruzamento Grátis (estimativa de gerações da comida em criação)
     const BREED_MAX_LINES = 2;
     const BREED_WAIT_MS = 5000;                    // espera por frame (`pokes`/`family`)
@@ -4974,6 +4975,16 @@
     function breedSupplyHuntOn(d) { d = d || cfg; return Boolean(d.breedSupplyHunt) && breedSupplyOn(d); }
     function breedHuntOn(d) { return breedHuntOwnOn(d) || breedSupplyHuntOn(d); }
     // Necessidade atual: a do próprio breeding (último breedPlan) e, sem ela, a do abastecimento.
+    //   v3.80.0 (usuário: "as capturas são no máximo 1.8"): a comida precisa de Q ≥ quem sobe − 0,15; com isso ≥ 1,8 nenhuma captura serve
+    //   e a caça (própria ou do abastecimento) não sai — fica `breedHuntNoWild` para o painel dizer que é preciso criar comida.
+    let breedHuntNoWild = null;
+    const breedHuntWildOk = (q) => !(Number(q) - BREED_Q_GAP >= BREED_WILD_MAX_Q - BREED_Q_EPS);
+    function breedHuntNoWildNote(name, q) {
+        const k = `${name}|${Number(q).toFixed(3)}`;
+        if (breedHuntNoWild && breedHuntNoWild.k === k) return;
+        breedHuntNoWild = { k, name, q: Number(q) };
+        logEvent('breeding-caca', { fase: 'captura-nao-alcanca', especie: name, q: Number(q), comidaMin: +(Number(q) - BREED_Q_GAP).toFixed(3), maxCaptura: BREED_WILD_MAX_Q });
+    }
     function breedHuntCur() {
         if (breedHuntOwnOn() && breedHuntNeed) return breedHuntNeed;
         return breedSupplyHuntOn() ? breedSupplyHuntNeed() : null;
@@ -5017,7 +5028,10 @@
     }
     // Chamado no fim de todo `breedPlan` com as linhagens sem comida ([{ trunk, idx }]); a 1ª vira a necessidade.
     function breedHuntSetNeed(lst) {
-        const f = lst && lst[0] ? lst[0] : null;
+        const ok = (lst || []).filter(x => x && x.trunk && breedHuntWildOk(x.trunk.quality));
+        const fora = (lst || []).find(x => x && x.trunk && !breedHuntWildOk(x.trunk.quality));
+        if (fora && breedHuntOwnOn()) breedHuntNoWildNote(fora.trunk.name, fora.trunk.quality);
+        const f = ok[0] || null;
         const antes = breedHuntNeed;
         breedHuntNeed = f ? { lineId: String(f.trunk.id), idx: f.idx, speciesId: Number(f.trunk.speciesId), name: f.trunk.name, q: f.trunk.quality, iv: f.trunk.ivTotal } : null;
         if (breedHuntNeed && breedHuntOn() && (!antes || antes.speciesId !== breedHuntNeed.speciesId || antes.lineId !== breedHuntNeed.lineId)) logEvent('breeding-caca', { fase: 'precisa', especie: breedHuntNeed.name, speciesId: breedHuntNeed.speciesId, linhagem: breedHuntNeed.idx, q: breedHuntNeed.q, iv: breedHuntNeed.iv });
@@ -5262,6 +5276,7 @@
         const from = breedHuntBackTarget();
         if (breedHuntTarget && need) return `🎯 Caçando comida: ${breedHuntTarget.especie} em ${breedHuntTarget.slug} lv${breedHuntTarget.level}${cnt}${breedHuntWait ? ` · ${breedHuntWait}` : ''}${from ? ` · volta para ${from}` : ' · ⚠ sem hunt de volta: preencha a Hunt padrão (Compras → Parada na cidade)'}`;
         if (need) return `🎯 Caça da comida: ${need.name} ${need.supply ? `faltando na família (outra conta)` : 'sem comida'} · ${breedHuntWait || 'vai na próxima checagem (1 min)'}${cnt}`;
+        if (breedHuntNoWild) return `🎯 Caça parada: ${breedHuntNoWild.name} precisa de comida com Q ≥ ${(breedHuntNoWild.q - BREED_Q_GAP).toFixed(3)} e a captura não passa de ${BREED_WILD_MAX_Q} — crie comida (comida em criação) na conta do breeding`;
         return breedHuntOwnOn(d) ? '🎯 Caça da comida ligada · nenhuma linhagem sem comida agora' : '🎯 Caça para a outra conta ligada · nada faltando agora';
     }
 
@@ -5466,6 +5481,7 @@
         for (const m of breedSupplyMissing(d)) {
             if (!m.falta) continue;
             const est = breedSupplyEst(m.r);
+            if (!breedHuntWildOk(est)) { breedHuntNoWildNote(m.r.especie, est); continue; }
             const cobre = lastPokesList.concat(fila).filter(p => p && ids.has(String(p.id)) && breedSupplyFits(p, m.r) && breedSupplyQOk(Number(p.quality), est));
             const n = new Set(cobre.map(p => String(p.id))).size;
             if (n >= m.falta) continue;
