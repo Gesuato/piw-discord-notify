@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.78.0
+// @version      3.79.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.78.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.79.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -149,6 +149,7 @@
         breedHuntMax: 100,      // ...capturas da espécie sem nenhuma servir antes de desistir por 6 h; 0 = sem limite
         breedSupply: '',        // v3.75.0 ...pedido de comida de OUTRA conta (colado do botão "Copiar pedido de comida" dela): "comida <espécie> <Q> <IV> [teto]", uma linha por linhagem
         breedSupplyStock: 5,    // ...quantas comidas que servem manter no depósito da família (para de guardar ao chegar lá)
+        breedSupplyHunt: false, // v3.79.0 ...faltou comida de agora na família e nenhuma no box: vai caçar a espécie e volta para a Hunt padrão
         breedSupplyFuture: 5,   // v3.77.0 ...e quantas "para o futuro" (Q até 0,15 ACIMA de quem sobe: servem depois de algumas gerações); 0 = não guarda
         breedHuntBack: true,    // v3.74.1 ...voltar assim que a comida for encontrada (v3.74.2: para a hunt padrão da aba Compras); desligado = fica caçando a espécie
         guildDonateGold: 0,     // v3.31.0 Guild (aba 🛡): gold a doar por dia para a próxima vaga (0 = não doa; o jogo limita a 500.000/dia por membro)
@@ -4963,7 +4964,20 @@
     let breedHuntSentFor = null, breedHuntSentAt = 0, breedHuntNoBallAt = 0;
     const breedHuntFailed = new Set();   // hunts cuja entrada não confirmou nesta sessão
 
-    function breedHuntOn(d) { d = d || cfg; return Boolean(d.breedEnabled && d.breedHuntFood); }
+    // v3.79.0 (pedido do usuário em 09/12/2026: "a conta 4 fica farmando na ancient pinsir; quando faltar Geodude ela vai buscar e volta?"):
+    //   a MESMA caça serve ao abastecimento de outra conta (`cfg.breedSupplyHunt`, bloco 🤝). Necessidade do abastecimento
+    //   (`breedSupplyHuntNeed`): pedido com comida DE AGORA faltando na família (`falta`) e o box + capturas não cobrem. Vai para a hunt da
+    //   espécie, captura (bola e limite de capturas da caça da comida) e volta para a Hunt padrão quando o box/fila cobre o que falta — a
+    //   comida para o futuro entra no caminho, sem segurar a conta. A caça do PRÓPRIO breeding vem primeiro. Não depende do breeding
+    //   desta conta estar ligado. A família é relida a cada 10 min (`breedSupplyFamilyRead`). Caso 18 do teste.
+    function breedHuntOwnOn(d) { d = d || cfg; return Boolean(d.breedEnabled && d.breedHuntFood); }
+    function breedSupplyHuntOn(d) { d = d || cfg; return Boolean(d.breedSupplyHunt) && breedSupplyOn(d); }
+    function breedHuntOn(d) { return breedHuntOwnOn(d) || breedSupplyHuntOn(d); }
+    // Necessidade atual: a do próprio breeding (último breedPlan) e, sem ela, a do abastecimento.
+    function breedHuntCur() {
+        if (breedHuntOwnOn() && breedHuntNeed) return breedHuntNeed;
+        return breedSupplyHuntOn() ? breedSupplyHuntNeed() : null;
+    }
     function breedHuntMax(d) { const v = Number((d || cfg).breedHuntMax); return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0; }
     const breedHuntSlug = () => normalize((typeof huntSlug !== 'undefined' && huntSlug) || '');
     const breedHuntIsCity = (h) => !h || (typeof CITY_SLUGS !== 'undefined' && CITY_SLUGS.includes(h));
@@ -5093,9 +5107,11 @@
         if (breedHuntBusy) return;
         breedHuntLoad();
         if (!breedHuntTarget) breedHuntGoBack();   // volta pendente (a viagem/cura segurava a troca)
-        const need = breedHuntOn() ? breedHuntNeed : null;
+        breedSupplyFamilyRead();   // v3.79.0
+        if (breedSupplyHuntOn() && (typeof huntCatalog === 'undefined' || !Array.isArray(huntCatalog)) && typeof loadHuntCatalog === 'function') { try { await loadHuntCatalog(); } catch { /* tenta no próximo tique */ } }
+        const need = breedHuntCur();
         if (!need) {
-            if (breedHuntTarget) breedHuntReturn(breedHuntOn() ? 'nenhuma linhagem sem comida' : 'caça da comida desligada', breedHuntOn() && !breedHuntBackOn());
+            if (breedHuntTarget) breedHuntReturn(breedHuntOn() ? 'nenhuma linhagem sem comida' : 'caça da comida desligada', breedHuntOn() && !breedHuntTarget.supply && !breedHuntBackOn());
             breedHuntSetWait('');
             return;
         }
@@ -5121,13 +5137,15 @@
             breedHuntSetWait('');
             if (!breedHuntTarget || breedHuntTarget.slug !== h.slug) {
                 const novo = !breedHuntTarget;
-                breedHuntTarget = { slug: h.slug, name: h.name, level: h.level, speciesId: need.speciesId, especie: need.name };
+                breedHuntTarget = { slug: h.slug, name: h.name, level: h.level, speciesId: need.speciesId, especie: need.name, supply: Boolean(need.supply) };
                 logEvent('breeding-caca', { fase: 'alvo', slug: h.slug, level: h.level, especie: need.name, linhagem: need.idx, q: need.q, iv: need.iv, capturas: rec.n, bola: cfg.breedHuntBall || 'auto' });
                 if (novo) {
                     const who = playerName();
                     const max = breedHuntMax();
                     postWebhook('alert', {
-                        content: `🥚🎯 ${who ? `**${who}**` : 'Sua conta'}: nenhuma comida serve para **${need.name}** (Q ${breedQ(need.q)}, IV ${need.iv}) — indo caçar ${need.name} em **${h.slug}** (lv ${h.level})`,
+                        content: need.supply
+                            ? `🥚🤝 ${who ? `**${who}**` : 'Sua conta'}: falta comida de **${need.name}** na família para o breeding de outra conta (${need.falta} de ${breedSupplyStock()}) — indo caçar em **${h.slug}** (lv ${h.level})`
+                            : `🥚🎯 ${who ? `**${who}**` : 'Sua conta'}: nenhuma comida serve para **${need.name}** (Q ${breedQ(need.q)}, IV ${need.iv}) — indo caçar ${need.name} em **${h.slug}** (lv ${h.level})`,
                         username: 'Poke Idle World',
                         embeds: [{ title: 'Breeding: caçando comida', description: `${who ? `Conta: ${who}\n` : ''}Linhagem ${need.idx}: ${need.name} Q ${breedQ(need.q)} · IV ${need.iv}\nServe captura com Q de ${breedQ(need.q - BREED_Q_GAP)} a ${breedQ(need.q)} e IV abaixo de ${need.iv}${breedFoodIvMax() ? ` e de ${breedFoodIvMax()}` : ''}.\nVolta para a hunt padrão (aba Compras) quando uma captura servir${max ? ` (ou desiste por 6 h depois de ${max} capturas sem servir)` : ''}.\nEm ${new Date().toLocaleString('pt-BR')}`, color: 0x5865f2 }],
                     }, { evento: 'breeding-caca', especie: need.name });
@@ -5143,12 +5161,12 @@
     // A tela/reconexão entrou em outra hunt durante a caça: volta ao alvo 8 s depois.
     function breedHuntOnHuntChange(slug) {
         clearTimeout(breedHuntReenterTimer); breedHuntReenterTimer = null;
-        if (!breedHuntOn() || !breedHuntTarget || !breedHuntNeed) return;
+        if (!breedHuntOn() || !breedHuntTarget || !breedHuntCur()) return;
         const h = normalize(slug || '');
         if (breedHuntIsCity(h) || h === breedHuntTarget.slug || breedHuntBlocked() || breedHuntRouteOwner()) return;
         breedHuntReenterTimer = setTimeout(() => {
             breedHuntReenterTimer = null;
-            if (!breedHuntOn() || !breedHuntTarget || !breedHuntNeed || breedHuntBlocked() || breedHuntRouteOwner()) return;
+            if (!breedHuntOn() || !breedHuntTarget || !breedHuntCur() || breedHuntBlocked() || breedHuntRouteOwner()) return;
             const atual = breedHuntSlug();
             if (breedHuntIsCity(atual) || atual === breedHuntTarget.slug) return;
             logEvent('breeding-caca', { fase: 'reentrada', de: atual, slug: breedHuntTarget.slug, motivo: 'o jogo entrou em outra hunt' });
@@ -5164,7 +5182,7 @@
     }
     // `pending`: joga a bola do painel em quem é da espécie (na hunt da caça; respeita o cooldown de captura do jogo).
     function breedHuntOnPending(list) {
-        if (!breedHuntOn() || !breedHuntTarget || !breedHuntNeed || !Array.isArray(list)) return;
+        if (!breedHuntOn() || !breedHuntTarget || !Array.isArray(list)) return;
         const ball = String(cfg.breedHuntBall || 'auto');
         if (ball === 'off' || breedHuntSlug() !== breedHuntTarget.slug) return;
         if (typeof catchCooldownUntil !== 'undefined' && Date.now() < catchCooldownUntil) return;
@@ -5184,7 +5202,8 @@
     }
     // `poke-delta` de captura (xp 0, qualquer origem: bola do script, Auto-Catch ou a mão): serve de comida para a linhagem?
     function breedHuntOnCapture(poke) {
-        if (!breedHuntOn() || !breedHuntNeed || !poke || poke.id == null) return;
+        if (!breedHuntOn() || !poke || poke.id == null) return;
+        if (!(breedHuntOwnOn() && breedHuntNeed)) { breedSupplyOnCapture(poke); return; }   // v3.79.0: caça do abastecimento
         const need = breedHuntNeed;
         if (Number(poke.speciesId) !== need.speciesId) return;
         breedHuntLoad();
@@ -5236,14 +5255,14 @@
     function breedHuntLine(d) {
         d = d || cfg;
         if (!breedHuntOn(d)) return null;
-        const need = breedHuntNeed;
+        const need = breedHuntCur();
         const rec = need ? breedHuntRecFor(need.speciesId, true) : null;
         const max = breedHuntMax(d);
         const cnt = rec && rec.n ? ` · ${rec.n}${max ? `/${max}` : ''} capturas sem servir` : '';
         const from = breedHuntBackTarget();
         if (breedHuntTarget && need) return `🎯 Caçando comida: ${breedHuntTarget.especie} em ${breedHuntTarget.slug} lv${breedHuntTarget.level}${cnt}${breedHuntWait ? ` · ${breedHuntWait}` : ''}${from ? ` · volta para ${from}` : ' · ⚠ sem hunt de volta: preencha a Hunt padrão (Compras → Parada na cidade)'}`;
-        if (need) return `🎯 Caça da comida: ${need.name} sem comida · ${breedHuntWait || 'vai na próxima checagem (1 min)'}${cnt}`;
-        return '🎯 Caça da comida ligada · nenhuma linhagem sem comida agora';
+        if (need) return `🎯 Caça da comida: ${need.name} ${need.supply ? `faltando na família (outra conta)` : 'sem comida'} · ${breedHuntWait || 'vai na próxima checagem (1 min)'}${cnt}`;
+        return breedHuntOwnOn(d) ? '🎯 Caça da comida ligada · nenhuma linhagem sem comida agora' : '🎯 Caça para a outra conta ligada · nada faltando agora';
     }
 
     // ---- abastecer o breeding de outra conta pela família (v3.75.0) ----
@@ -5429,6 +5448,92 @@
         if (typeof lastDeposit !== 'undefined' && lastDeposit && Date.now() - lastDeposit.at < BREED_SUPPLY_RETRY_MS) return null;
         const n = breedSupplyWantedIds().size;
         return n ? `${n} comida${n > 1 ? 's' : ''} para o breeding de outra conta` : null;
+    }
+    // v3.79.0: caça do abastecimento. Espécie pelo box/família/mapa de hunts (o pedido só traz o nome).
+    function breedSupplySpeciesId(r) {
+        const fam = (typeof lastFamilyDepot !== 'undefined' && lastFamilyDepot && Array.isArray(lastFamilyDepot.pokes)) ? lastFamilyDepot.pokes : [];
+        const p = lastPokesList.concat(fam).find(x => x && breedSupplyKey(x) === r.especie && Number(x.speciesId) > 0);
+        if (p) return Number(p.speciesId);
+        const h = (typeof huntCatalog !== 'undefined' && Array.isArray(huntCatalog)) ? huntCatalog.find(x => x && (x.slug === r.especie || normalize(x.name || '').replace(/[^a-z0-9]+/g, '_') === r.especie) && x.speciesId) : null;
+        return h ? Number(h.speciesId) : 0;
+    }
+    function breedSupplyHuntNeed(d) {
+        d = d || cfg;
+        if (!breedSupplyHuntOn(d)) return null;
+        if (typeof lastFamilyAt !== 'undefined' && !lastFamilyAt) return null;   // família ainda não lida: não sai à toa
+        const ids = breedSupplyWantedIds(d);
+        const fila = (typeof captureQueue !== 'undefined' && Array.isArray(captureQueue)) ? captureQueue : [];
+        for (const m of breedSupplyMissing(d)) {
+            if (!m.falta) continue;
+            const est = breedSupplyEst(m.r);
+            const cobre = lastPokesList.concat(fila).filter(p => p && ids.has(String(p.id)) && breedSupplyFits(p, m.r) && breedSupplyQOk(Number(p.quality), est));
+            const n = new Set(cobre.map(p => String(p.id))).size;
+            if (n >= m.falta) continue;
+            const sp = breedSupplySpeciesId(m.r);
+            if (!sp) continue;
+            const nome = m.r.especie.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+            return { supply: true, lineId: `pedido:${m.r.key}`, idx: 'outra conta', speciesId: sp, name: nome, q: est, iv: m.r.iv, falta: m.falta - n, r: m.r };
+        }
+        return null;
+    }
+    // Captura durante a caça do abastecimento: serve agora → conta; quando cobre o que falta, volta (sempre para a Hunt padrão).
+    function breedSupplyOnCapture(poke) {
+        const t = breedHuntTarget;
+        if (!t || !t.supply || Number(poke.speciesId) !== t.speciesId) return;
+        breedHuntLoad();
+        const rec = breedHuntRecFor(t.speciesId);
+        const r = breedSupplyList().find(x => x.especie === normalize(t.especie).replace(/[^a-z0-9]+/g, '_'));
+        const p = { id: String(poke.id), name: poke.name || t.especie, speciesId: Number(poke.speciesId), quality: Number(poke.quality ?? NaN), ivTotal: Number(poke.ivTotal ?? NaN), shiny: Boolean(poke.shiny), starter: Boolean(poke.starter), team: Boolean(poke.team), leader: Boolean(poke.leader), locked: Boolean(poke.locked) };
+        const serve = r && breedSupplyFits(p, r) && breedSupplyQOk(p.quality, breedSupplyEst(r));
+        const futuro = r && breedSupplyFits(p, r) && breedSupplyFutOk(p.quality, breedSupplyEst(r), r);
+        const who = playerName();
+        if (serve) {
+            rec.n = 0; rec.gaveUp = 0; breedHuntSave();
+            const need = breedSupplyHuntNeed();
+            logEvent('breeding-caca', { fase: 'achou', outraConta: true, id: p.id, quality: p.quality, ivTotal: p.ivTotal, especie: t.especie, faltam: need ? need.falta : 0, hunt: breedHuntSlug() || null });
+            if (!need) {
+                const volta = breedHuntBackTarget();
+                postWebhook('alert', {
+                    content: `🥚🤝 ${who ? `**${who}**` : 'Sua conta'} capturou a comida de **${t.especie}** que faltava para a outra conta${volta ? ` — voltando para ${volta}` : ''}`,
+                    username: 'Poke Idle World',
+                    embeds: [{ title: 'Breeding: comida para outra conta', description: `${who ? `Conta: ${who}
+` : ''}Última: Q ${breedQ(p.quality)} · IV ${p.ivTotal}
+Vai para a família na próxima viagem à cidade.
+Em ${new Date().toLocaleString('pt-BR')}`, color: 0x57f287 }],
+                }, { evento: 'breeding-caca', fase: 'achou', outraConta: true });
+                breedHuntReturn('comida da outra conta completa');
+            }
+            breedNotify();
+            return;
+        }
+        rec.n++;
+        const max = breedHuntMax();
+        logEvent('breeding-caca', { fase: 'captura', outraConta: true, id: p.id, quality: Number.isFinite(p.quality) ? p.quality : null, ivTotal: Number.isFinite(p.ivTotal) ? p.ivTotal : null, futuro: Boolean(futuro), capturas: rec.n, max: max || null });
+        if (max && rec.n >= max) {
+            rec.gaveUp = Date.now();
+            logEvent('breeding-caca', { fase: 'desistiu', outraConta: true, especie: t.especie, capturas: rec.n });
+            postWebhook('alert', {
+                content: `🥚🤝 ${who ? `**${who}**` : 'Sua conta'}: ${rec.n} capturas de **${t.especie}** e nenhuma serviu agora para a outra conta — desisto por 6 h e volto`,
+                username: 'Poke Idle World',
+                embeds: [{ title: 'Breeding: caça para outra conta pausada', description: `${who ? `Conta: ${who}
+` : ''}Serve só Q de ${r ? breedQ(breedSupplyEst(r) - BREED_Q_GAP) : '?'} a ${r ? breedQ(breedSupplyEst(r)) : '?'} com IV abaixo de ${r ? r.iv : '?'}. Volto a caçar em 6 h.
+Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
+            }, { evento: 'breeding-caca', fase: 'desistiu', outraConta: true });
+            breedHuntSave();
+            breedHuntReturn('desistiu');
+            return;
+        }
+        breedHuntSave();
+        breedNotify();
+    }
+    // Relê o depósito da família a cada 10 min com pedido colado (estimativa de quem sobe e estoque); o breeding desta conta pode estar desligado.
+    let breedSupplyFamReqAt = 0;
+    function breedSupplyFamilyRead() {
+        if (!breedSupplyOn() || typeof lastFamilyAt === 'undefined') return;
+        const now = Date.now();
+        if (now - lastFamilyAt < 10 * 60 * 1000 || now - breedSupplyFamReqAt < 10 * 60 * 1000) return;
+        breedSupplyFamReqAt = now;
+        sendGame({ type: 'family-get' });
     }
     function breedSupplyLine(d) {
         d = d || cfg;
@@ -13241,6 +13346,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <p class="dn-help">Na conta que faz o breeding, clique em "📋 Copiar pedido de comida" e cole aqui, na conta que captura. Ela guarda na família só as capturas que servem de comida para aquele breeding (mesmas regras: quality até 0,15 abaixo de quem sobe, IV menor e abaixo do teto, nunca shiny), até o estoque abaixo — maior quality primeiro. O resto segue as regras de sempre da venda e do guardar. Na conta do breeding, deixe "Pegar da família também" ligado. Basta copiar o pedido UMA vez: esta conta acompanha sozinha quanto quem sobe cresceu, pelas comidas que somem da família (~+0,01 de quality por geração), e para no teto de quality da outra conta. Copie de novo só se mudar a linhagem ou o teto.</p>
                         <label class="dn-field"><span>Pedido</span><textarea id="pg-dn-breed-supply" class="dn-input" rows="2" spellcheck="false" placeholder="comida geodude 1.220 181 170"></textarea></label>
                         <div class="dn-inline">Manter na família até <input id="pg-dn-breed-supply-stock" class="dn-input dn-input--sm" type="number" min="0" max="200"> comidas que servem <span class="dn-hint">(0 = desligado)</span></div>
+                        <label class="dn-toggle"><input id="pg-dn-breed-supply-hunt" type="checkbox"><span class="sw"></span>Caçar a espécie quando faltar comida na família <span class="dn-hint">(volta para a Hunt padrão da aba Compras; usa a bola e o limite de capturas da caça da comida)</span></label>
                         <div class="dn-inline">e até <input id="pg-dn-breed-supply-future" class="dn-input dn-input--sm" type="number" min="0" max="200"> comidas para o futuro <span class="dn-hint">(quality até 0,15 acima de quem sobe: servem depois de algumas gerações; 0 = não guarda)</span></div>
                         <div class="dn-status col" id="pg-dn-breed-supply-status"></div>
                     </div>
@@ -13635,6 +13741,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 breedMaxQ: breedMaxQ({ breedMaxQ: $('#pg-dn-breed-maxq').value }),   // v3.57.0
                 breedSupply: $('#pg-dn-breed-supply').value.trim(),   // v3.75.0
                 breedSupplyStock: Math.max(0, parseInt($('#pg-dn-breed-supply-stock').value, 10) || 0),
+                breedSupplyHunt: $('#pg-dn-breed-supply-hunt').checked,   // v3.79.0
                 breedSupplyFuture: Math.max(0, parseInt($('#pg-dn-breed-supply-future').value, 10) || 0),   // v3.77.0
                 breedHuntFood: $('#pg-dn-breed-hunt').checked,   // v3.74.0
                 breedHuntBall: $('#pg-dn-breed-hunt-ball').value || 'auto',
@@ -14876,7 +14983,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-breed-maxq').value = breedMaxQ(cfg) || '';   // v3.57.0
             $('#pg-dn-breed-supply').value = cfg.breedSupply || '';   // v3.75.0
             $('#pg-dn-breed-supply-stock').value = breedSupplyStock(cfg);
-            $('#pg-dn-breed-supply-future').value = breedSupplyFuture(cfg);   // v3.77.0
+            $('#pg-dn-breed-supply-future').value = breedSupplyFuture(cfg);
+            $('#pg-dn-breed-supply-hunt').checked = Boolean(cfg.breedSupplyHunt);   // v3.79.0   // v3.77.0
             $('#pg-dn-breed-hunt').checked = Boolean(cfg.breedHuntFood);   // v3.74.0
             $('#pg-dn-breed-hunt-ball').value = cfg.breedHuntBall || 'auto';
             $('#pg-dn-breed-hunt-max').value = breedHuntMax(cfg);

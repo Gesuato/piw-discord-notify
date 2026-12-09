@@ -746,6 +746,27 @@ function fakeApi(opts) {
             const o3 = loadBreedModule({ breedEnabled: true, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedSupply: 'comida donphan 1.466 126 150', breedSupplyStock: 2 }, { pokes: [LIDER, TRONCO, comidaPropria], family: { pokes: [], items: [] } });
             assert(o3.api.breedKeepsPoke(comidaPropria) && o3.api.breedSupplyWantedIds().size === 0, 'breeding próprio primeiro: ' + [...o3.api.breedSupplyWantedIds()]);
         }
+        // v3.79.0: caça do abastecimento — faltou comida de agora na família: vai para a hunt da espécie, captura e volta para a Hunt padrão
+        {
+            const HG = [{ slug: 'geodude', name: 'Geodude', level: 10, area: 'kanto', speciesId: 74 }, { slug: 'ancient_pinsir', name: 'Ancient Pinsir', level: 300, area: 'kanto', speciesId: 900 }];
+            const fila = [];
+            const g = loadBreedModule({ breedEnabled: false, breedSupply: 'comida geodude 1.295 181 150 1.795', breedSupplyStock: 2, breedSupplyFuture: 1, breedSupplyHunt: true, breedHuntBall: 'auto', breedHuntMax: 5 },
+                { pokes: [LIDER], queue: fila, family: { pokes: [], items: [] }, huntCatalog: HG, huntSlug: 'ancient_pinsir', idleSlug: 'ancient_pinsir', levelCap: 400 });
+            await g.api.breedHuntTick();
+            assert(g.state.switches.length === 1 && g.state.switches[0].slug === 'geodude' && g.state.switches[0].origem === 'breeding', 'vai caçar Geodude: ' + JSON.stringify(g.state.switches));
+            assert(g.state.hooks.some(h => /falta comida de \*\*Geodude\*\* na família/.test(h.content)), 'avisa: ' + JSON.stringify(g.state.hooks.map(h => h.content)));
+            g.api.setHuntSlug('geodude');
+            const cap = (id, q, iv) => { const c = { id, speciesId: 74, name: 'Geodude', level: 1, quality: q, ivTotal: iv, at: 0 }; fila.push(c); g.api.breedHuntOnCapture(Object.assign({ xp: 0 }, c)); };
+            cap('g0', 1.35, 100);   // para o futuro: não conta como achou
+            assert(g.api.breedHuntTarget && g.api.breedSupplyKeepsPoke({ id: 'g0' }) && /1\/5 capturas/.test(g.api.breedHuntLine()), 'futuro guardado, segue caçando: ' + g.api.breedHuntLine());
+            cap('g1', 1.25, 100);   // serve; ainda falta 1
+            assert(g.api.breedHuntTarget && !g.state.switches.some(x => x.origem === 'breeding-volta'), 'falta mais uma: fica');
+            cap('g2', 1.20, 120);   // completa
+            assert(g.state.switches.some(x => x.slug === 'ancient_pinsir' && x.origem === 'breeding-volta') && !g.api.breedHuntTarget, 'volta para a hunt padrão: ' + JSON.stringify(g.state.switches));
+            assert(['g0', 'g1', 'g2'].every(id => g.api.breedSupplyKeepsPoke({ id })), 'as 3 ficam fora da venda e vão para a família');
+            await g.api.breedHuntTick();
+            assert(g.state.switches.filter(x => x.slug === 'geodude').length === 1, 'com o box cobrindo, não volta a caçar');
+        }
         // sem pedido: desligado
         const m0 = loadBreedModule({ breedEnabled: false, breedSupply: '', breedSupplyStock: 5 }, { pokes: [LIDER, A] });
         assert(!m0.api.breedSupplyOn() && m0.api.breedSupplyWantedIds().size === 0, 'sem pedido = desligado');
