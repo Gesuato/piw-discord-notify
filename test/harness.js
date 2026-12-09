@@ -890,7 +890,8 @@ function loadBreedModule(cfg, init) {
     const clock = { now: Date.UTC(2026, 9, 9, 12, 0, 0), rnd: 0 };
     const FakeDate = new Proxy(Date, { get(t, k) { return k === 'now' ? () => clock.now : t[k]; } });
     const FakeMath = new Proxy(Math, { get(t, k) { return k === 'random' ? () => clock.rnd : t[k]; } });
-    const state = { sent: [], hooks: [], logs: [], trips: [], calls: [], familyActions: [], boxMoves: [], saves: 0, pokes: Array.isArray(init.pokes) ? init.pokes.slice() : [], family: init.family || { pokes: [], items: [] }, pokesGets: 0, onPokes: null, onFamily: null, onBoxMoved: null, onError: null };
+    const store = Object.assign({}, init.store || {});   // v3.74.0: localStorage (origem da caça da comida)
+    const state = { sent: [], hooks: [], logs: [], trips: [], calls: [], familyActions: [], boxMoves: [], switches: [], store, saves: 0, pokes: Array.isArray(init.pokes) ? init.pokes.slice() : [], family: init.family || { pokes: [], items: [] }, pokesGets: 0, onPokes: null, onFamily: null, onBoxMoved: null, onError: null };
     const normalize = (v) => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
     const ctx = {
         cfg,
@@ -927,12 +928,23 @@ function loadBreedModule(cfg, init) {
         postWebhook: (k, p, m) => { state.hooks.push({ kind: k, content: p.content || '', desc: p.embeds?.[0]?.description || '', color: p.embeds?.[0]?.color, meta: m }); return Promise.resolve(true); },
         playerName: () => 'Teste',
         saveCfg: () => { state.saves++; },
+        // v3.74.0: caça da comida — mapa de hunts, troca de hunt, cidades, nível do time, hunt padrão e localStorage
+        huntCatalog: init.huntCatalog,
+        switchHunt: (slug, tentativa, origem) => { state.switches.push({ slug, tentativa, origem }); return true; },
+        CITY_SLUGS: ['cerulean', 'pewter', 'viridian', 'cassino', 'arena_pvp', 'goldenrod', 'shopping'],
+        clanLevelCap: () => init.levelCap || 400,
+        idleDefaultSlug: () => init.idleSlug || null,
+        localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
         setTimeout: (fn, ms) => { clock.now += ms || 0; fn(); return 1; },
         Date: FakeDate,
         Math: FakeMath,
     };
-    const factory = new Function(...Object.keys(ctx), mod + `
+    const factory = new Function(...Object.keys(ctx), 'let huntSlug = ' + JSON.stringify(init.huntSlug || null) + ';' + String.fromCharCode(10) + mod + `
         return {
+            breedHuntTick, breedHuntOnPending, breedHuntOnCapture, breedHuntLine, breedHuntOnHuntChange,
+            get breedHuntNeed() { return breedHuntNeed; },
+            get breedHuntTarget() { return breedHuntTarget; },
+            setHuntSlug: (v) => { huntSlug = v; },
             breedTick, breedCycle, breedPlan, breedCityWork, breedHatch, breedOnPokes, breedOnFamily, breedKeepsPoke, breedFoodReason, breedFoodList, breedFoodPick,
             breedCheckQuote, breedStoneNeeds, parseBreedCenter, breedTrunk, breedLines, breedActiveLines, breedStatus, breedFoodStatus, breedWanted, breedReset,
             BREED_POLL_MS, BREED_RETRY_MS, breedKeepMax, breedKept, breedUnits, breedFoodLine, breedFoodTrunkReason, breedFoodTrunkList, breedFoodTrunkPick, breedFoodGens, breedFoodMinQ, breedMaxQ, breedLineDone,

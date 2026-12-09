@@ -560,5 +560,75 @@ function fakeApi(opts) {
         assert(m2.state.trips.length === 0 && m2.api.breedWait && /^Onix \(Q 1\.200, IV 90\): sem comida que sirva no box$/.test(m2.api.breedWait.motivo), 'linhagem 2 parada só pelo motivo dela: ' + JSON.stringify(m2.api.breedWait));
     }
 
-    console.log('OK breeding.test — filtro da comida (Q e IV menores, teto, família), checklist da cotação (donorId/growth/baseQuality), teto de protegidos (v3.47.0), comida em criação (v3.48.0), Breeding Box (v3.49.0), teto de quality (v3.57.0), plano + viagem, cidade (stones e comida da família, Breeding Box, POST breed), parado/retry, hatch e filho');
+    // 17) v3.74.0: caça da comida — sem comida que sirva, vai para a hunt da espécie (nome igual antes da variante, até o nível do
+    //     time), joga a bola em quem é da espécie, conta as capturas que não servem, volta para a origem quando uma serve e o plano usa
+    //     a captura da fila (sem cotar na hunt); N capturas sem servir = desiste e volta; outra rota que manda na hunt segura a caça
+    {
+        const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+        const FRACA = P({ id: 'fraca', quality: 1.2, ivTotal: 90 });
+        const HUNTS = [
+            { slug: 'furious_donphan', name: 'Furious Donphan', level: 40, area: 'kanto', speciesId: 232 },
+            { slug: 'donphan', name: 'Donphan', level: 60, area: 'kanto', speciesId: 232 },
+            { slug: 'onix', name: 'Onix', level: 20, area: 'kanto', speciesId: 95 },
+        ];
+        const queue = [];
+        const cfg = { breedEnabled: true, breedHuntFood: true, breedHuntBall: 'auto', breedHuntMax: 5, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false };
+        const fake = fakeApi({ box: { [TRONCO.id]: TRONCO, [FRACA.id]: FRACA } });
+        const { api, state } = loadBreedModule(cfg, { api: fake.api, pokes: [LIDER, TRONCO, FRACA], queue, huntCatalog: HUNTS, huntSlug: 'onix', levelCap: 365 });
+        await api.breedTick(true);
+        await flush();
+        assert(api.breedHuntNeed && api.breedHuntNeed.speciesId === 232 && api.breedHuntNeed.idx === 1, 'linhagem sem comida vira a necessidade: ' + JSON.stringify(api.breedHuntNeed));
+        assert(state.switches.length === 1 && state.switches[0].slug === 'donphan' && state.switches[0].origem === 'breeding', 'vai para a hunt de nome igual (não a variante): ' + JSON.stringify(state.switches));
+        assert(state.hooks.some(h => /indo caçar Donphan em \*\*donphan\*\*/.test(h.content)), 'avisa a ida: ' + JSON.stringify(state.hooks.map(h => h.content)));
+        assert(JSON.parse(state.store.pgDiscordNotifyBreedHunt).from === 'onix', 'origem lembrada no localStorage: ' + JSON.stringify(state.store));
+        // na hunt: bola só em quem é da espécie
+        api.setHuntSlug('donphan');
+        api.breedHuntOnPending([{ id: 'p0', pokeId: 95, name: 'Onix' }]);
+        assert(!state.sent.some(m => m.type === 'catch'), 'não joga bola em outra espécie');
+        api.breedHuntOnPending([{ id: 'p1', pokeId: 232, name: 'Donphan', level: 60 }]);
+        const bola = state.sent.find(m => m.type === 'catch');
+        assert(bola && bola.pendingId === 'p1' && bola.ballId === 1, 'joga a bola (auto = Poke Ball): ' + JSON.stringify(state.sent));
+        // captura que não serve: conta e segue
+        api.breedHuntOnCapture({ id: 'c1', speciesId: 232, name: 'Donphan', xp: 0, quality: 1.0, ivTotal: 80 });
+        assert(api.breedHuntTarget && /1\/5 capturas sem servir/.test(api.breedHuntLine()), 'conta a captura que não serve: ' + api.breedHuntLine());
+        // captura que serve: volta para a origem e o plano usa a captura da fila sem cotar
+        const boa = { id: 'c2', speciesId: 232, name: 'Donphan', level: 60, shiny: false, starter: false, quality: 1.40, ivTotal: 100, at: 0 };
+        queue.push(boa);
+        api.breedHuntOnCapture(Object.assign({ xp: 0 }, boa));
+        await flush();
+        assert(state.hooks.some(h => /capturou comida para \*\*Donphan\*\*: Q 1\.400, IV 100 — voltando para onix/.test(h.content)), 'avisa a comida capturada: ' + JSON.stringify(state.hooks.map(h => h.content)));
+        assert(state.switches.some(s => s.slug === 'onix' && s.origem === 'breeding-volta') && !api.breedHuntTarget && !api.breedHuntNeed, 'volta para a origem: ' + JSON.stringify(state.switches));
+        assert(api.breedPlanned[TRONCO.id] && api.breedPlanned[TRONCO.id].foodId === 'c2' && state.trips.some(t => /captura recente/.test(t.motivo)), 'plano com a captura da fila: ' + JSON.stringify(api.breedPlanned) + ' ' + JSON.stringify(state.trips));
+        assert(!state.calls.some(c => /action=quote/.test(c.url) && /parent2=c2/.test(c.url)), 'não cota a captura recente na hunt: ' + JSON.stringify(state.calls.map(c => c.url)));
+        assert(!JSON.parse(state.store.pgDiscordNotifyBreedHunt || '{}').from, 'origem esquecida depois da volta');
+
+        // desiste depois de N capturas sem servir e volta
+        const cfgG = { breedEnabled: true, breedHuntFood: true, breedHuntMax: 2, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false };
+        const g = loadBreedModule(cfgG, { api: fakeApi({ box: { [TRONCO.id]: TRONCO } }).api, pokes: [LIDER, TRONCO, FRACA], huntCatalog: HUNTS, huntSlug: 'onix', levelCap: 365 });
+        await g.api.breedTick(true); await flush();
+        g.api.setHuntSlug('donphan');
+        g.api.breedHuntOnCapture({ id: 'x1', speciesId: 232, xp: 0, quality: 1.0, ivTotal: 80 });
+        g.api.breedHuntOnCapture({ id: 'x2', speciesId: 232, xp: 0, quality: 1.1, ivTotal: 80 });
+        assert(g.state.hooks.some(h => /2 capturas de \*\*Donphan\*\* e nenhuma serviu/.test(h.content)) && g.state.switches.some(s => s.slug === 'onix' && s.origem === 'breeding-volta'), 'desiste e volta: ' + JSON.stringify(g.state.hooks.map(h => h.content)) + ' ' + JSON.stringify(g.state.switches));
+        await g.api.breedHuntTick();
+        assert(/desisti de Donphan depois de 2 capturas/.test(g.api.breedHuntLine()) && g.state.switches.filter(s => s.origem === 'breeding').length === 1, 'não volta a caçar antes de 6 h: ' + g.api.breedHuntLine());
+
+        // outra rota manda na hunt: a caça espera e diz quem segura; hunt acima do nível do time não é escolhida
+        const cfgF = { breedEnabled: true, breedHuntFood: true, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false, farmEnabled: true, farmList: [{ item: 'Magikarp Fin', qty: 10, hunt: 'magikarp', got: 0 }] };
+        const f = loadBreedModule(cfgF, { api: fakeApi({ box: { [TRONCO.id]: TRONCO } }).api, pokes: [LIDER, TRONCO, FRACA], huntCatalog: HUNTS, huntSlug: 'onix', levelCap: 365 });
+        await f.api.breedTick(true); await flush();
+        await f.api.breedHuntTick();
+        assert(f.state.switches.length === 0 && /o Farm por lista manda na hunt/.test(f.api.breedHuntLine()), 'farm segura a caça: ' + f.api.breedHuntLine() + ' ' + JSON.stringify(f.state.switches));
+        const cfgL = { breedEnabled: true, breedHuntFood: true, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false };
+        const l = loadBreedModule(cfgL, { api: fakeApi({ box: { [TRONCO.id]: TRONCO } }).api, pokes: [LIDER, TRONCO, FRACA], huntCatalog: HUNTS, huntSlug: 'onix', levelCap: 30 });
+        await l.api.breedTick(true); await flush();
+        assert(l.state.switches.length === 0 && /mais fraca é lv 40, acima do time \(lv 30\)/.test(l.api.breedHuntLine()), 'hunt acima do time: ' + l.api.breedHuntLine());
+        // desligada: nada muda (nem a fila vira comida)
+        const cfgOff = { breedEnabled: true, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false };
+        const o = loadBreedModule(cfgOff, { api: fakeApi({ box: { [TRONCO.id]: TRONCO } }).api, pokes: [LIDER, TRONCO, FRACA], queue: [boa], huntCatalog: HUNTS, huntSlug: 'onix' });
+        await o.api.breedTick(true); await flush();
+        assert(o.state.switches.length === 0 && !o.api.breedPlanned[TRONCO.id] && o.api.breedHuntLine() === null, 'desligada: não caça nem usa a fila');
+    }
+
+    console.log('OK breeding.test — filtro da comida (Q e IV menores, teto, família), checklist da cotação (donorId/growth/baseQuality), teto de protegidos (v3.47.0), comida em criação (v3.48.0), Breeding Box (v3.49.0), teto de quality (v3.57.0), caça da comida (v3.74.0), plano + viagem, cidade (stones e comida da família, Breeding Box, POST breed), parado/retry, hatch e filho');
 })().catch(e => { console.error(e); process.exit(1); });

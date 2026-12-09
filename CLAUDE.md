@@ -428,6 +428,20 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   → linhagem CONCLUÍDA: `breedPlan` pula (sem "parado"; as outras seguem), não cria comida, a cidade pula plano velho, avisa 1x por teto
   (`breedLineConcluded`, `line.teto` no cfg, apagado quando o teto sobe; log `breeding-concluida`) e `breedKeepsPoke` guarda só quem sobe.
   Caso 16 do teste.
+  v3.74.0 (pedido do usuário em 08/12/2026: "ir farmar o Pokémon do breeding caso não tenha disponível no inventário"): **caça da
+  comida** (`cfg.breedHuntFood`, painel "Caçar a espécie quando nenhuma comida servir", padrão desligado; `breedHuntBall` 'auto'|id|'off'
+  = Auto-Catch do jogo; `breedHuntMax` padrão 100, 0 = nunca desiste). A 1ª linhagem que o `breedPlan` deixa "sem comida que sirva" vira
+  `breedHuntNeed` (`breedHuntSetNeed` no fim de todo plano); `breedHuntTick` (1 min) vai para a hunt da espécie até o nível do time
+  (`breedHuntFor`: nome igual antes da variante, menor nível; sem `_boss`/`rocket_`/`raid_`; acima do time = espera com o motivo),
+  `switchHunt(slug, 1, 'breeding')`; `breedHuntOnPending` joga a bola em quem é da espécie; `breedHuntOnCapture` (em `handlePokeDelta`,
+  xp 0, depois do `boxNoteCapture`) confere cada captura com `breedFoodReason`. Serviu = aviso, volta para a origem
+  (`localStorage.pgDiscordNotifyBreedHunt` { from, sp, n, gaveUp }, 24 h; senão `idleDefaultSlug`; `switchHunt(…, 'breeding-volta')`,
+  pendente enquanto viagem/cura seguram) e replaneja: com a opção ligada `breedFoodList` inclui a `captureQueue` (marcada `fila`, "captura
+  recente") porque o servidor não manda `pokes` na hunt — o plano NÃO cota a fila (cota na cidade depois de reler o box). N capturas sem
+  servir = desiste 6 h e avisa (Salvar a aba zera). Outra rota que manda na hunt (treino, captura, farm, guild, clã, profissão) tem
+  prioridade — a caça espera com o motivo; também espera viagem/cura/boss/invasão/hold/troca/Daily. Logs `breeding-caca { fase }`,
+  `breeding-caca-bola` (LOG_NOISY 10). Caso 17 do teste (harness: `init.huntCatalog`, `init.huntSlug` + `api.setHuntSlug`, `init.levelCap`,
+  `init.store`, `state.switches`).
   v3.49.0 (mudança do JOGO, 26/10/2026, vista no outro PC: "Comida em criação … porém não tem nada sendo incubado" — cotação e última
   viagem falhando com "Os dois pais precisam estar na Breeding Box — separe-os na aba Breeding Box do Depósito"): o Depósito ganhou a
   aba 🥚 **Breeding Box** e só quem está nela cota/cruza no centro (`docs/mensagens-do-jogo.md` → "Breeding Box"). `pokes[].breedingBox`
