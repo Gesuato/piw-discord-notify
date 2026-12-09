@@ -442,6 +442,9 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   prioridade — a caça espera com o motivo; também espera viagem/cura/boss/invasão/hold/troca/Daily. Logs `breeding-caca { fase }`,
   `breeding-caca-bola` (LOG_NOISY 10). Caso 17 do teste (harness: `init.huntCatalog`, `init.huntSlug` + `api.setHuntSlug`, `init.levelCap`,
   `init.store`, `state.switches`).
+  v3.74.1 (pedido do usuário): `cfg.breedHuntBack` (padrão LIGADO, "Voltar para a hunt de antes assim que a comida for encontrada").
+  Desligado, comida encontrada (captura que serve ou o plano achando comida) só solta o alvo (log `breeding-caca { fase:'fica' }`) e a conta
+  fica na hunt da espécie; desistir, desligar a caça e "sem hunt" voltam sempre.
   v3.49.0 (mudança do JOGO, 26/10/2026, vista no outro PC: "Comida em criação … porém não tem nada sendo incubado" — cotação e última
   viagem falhando com "Os dois pais precisam estar na Breeding Box — separe-os na aba Breeding Box do Depósito"): o Depósito ganhou a
   aba 🥚 **Breeding Box** e só quem está nela cota/cruza no centro (`docs/mensagens-do-jogo.md` → "Breeding Box"). `pokes[].breedingBox`

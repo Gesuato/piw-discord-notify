@@ -602,6 +602,18 @@ function fakeApi(opts) {
         assert(!state.calls.some(c => /action=quote/.test(c.url) && /parent2=c2/.test(c.url)), 'não cota a captura recente na hunt: ' + JSON.stringify(state.calls.map(c => c.url)));
         assert(!JSON.parse(state.store.pgDiscordNotifyBreedHunt || '{}').from, 'origem esquecida depois da volta');
 
+        // v3.74.1: volta desligada — comida encontrada solta o alvo e a conta fica na hunt da espécie
+        {
+            const qV = [];
+            const cfgV = { breedEnabled: true, breedHuntFood: true, breedHuntBack: false, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false };
+            const v = loadBreedModule(cfgV, { api: fakeApi({ box: { [TRONCO.id]: TRONCO } }).api, pokes: [LIDER, TRONCO, FRACA], queue: qV, huntCatalog: HUNTS, huntSlug: 'onix', levelCap: 365 });
+            await v.api.breedTick(true); await flush();
+            v.api.setHuntSlug('donphan');
+            qV.push({ id: 'v1', speciesId: 232, name: 'Donphan', quality: 1.40, ivTotal: 100, at: 0 });
+            v.api.breedHuntOnCapture({ id: 'v1', speciesId: 232, xp: 0, quality: 1.40, ivTotal: 100 });
+            await flush();
+            assert(!v.state.switches.some(s => s.origem === 'breeding-volta') && !v.api.breedHuntTarget && v.state.hooks.some(h => /fica caçando aqui/.test(h.content)) && v.state.logs.some(([k, d]) => k === 'breeding-caca' && d.fase === 'fica'), 'fica na hunt da espécie: ' + JSON.stringify(v.state.switches) + ' ' + JSON.stringify(v.state.hooks.map(h => h.content)));
+        }
         // desiste depois de N capturas sem servir e volta
         const cfgG = { breedEnabled: true, breedHuntFood: true, breedHuntMax: 2, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false };
         const g = loadBreedModule(cfgG, { api: fakeApi({ box: { [TRONCO.id]: TRONCO } }).api, pokes: [LIDER, TRONCO, FRACA], huntCatalog: HUNTS, huntSlug: 'onix', levelCap: 365 });
