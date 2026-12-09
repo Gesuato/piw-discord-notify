@@ -722,6 +722,24 @@ function fakeApi(opts) {
             s4.api.breedSupplyOnFamily();
             assert(/pedido concluído/.test(s4.api.breedSupplyLine()) && s4.api.breedSupplyWantedIds().size === 0, 'teto: ' + s4.api.breedSupplyLine());
         }
+        // v3.77.0: comida para o futuro — Q acima de quem sobe (até +0,15 e abaixo do teto), a de menor Q primeiro, estoque próprio
+        {
+            const u1 = P({ id: 'u1', quality: 1.143, ivTotal: 61 }), u2 = P({ id: 'u2', quality: 1.213, ivTotal: 89 }), u3 = P({ id: 'u3', quality: 1.164, ivTotal: 109 });
+            const longe = P({ id: 'longe', quality: 1.30, ivTotal: 80 }), ivAlto = P({ id: 'ivAlto', quality: 1.15, ivTotal: 160 });
+            const famF = { pokes: [], items: [] };
+            const f3 = loadBreedModule({ breedEnabled: false, breedSupply: 'comida donphan 1.089 179 150 1.795', breedSupplyStock: 2, breedSupplyFuture: 2 }, { pokes: [LIDER, u1, u2, u3, longe, ivAlto], family: famF });
+            assert([...f3.api.breedSupplyWantedIds()].sort().join() === 'u1,u3', 'futuro: as 2 de menor Q dentro de +0,15, IV ok: ' + [...f3.api.breedSupplyWantedIds()]);
+            assert(f3.api.breedSupplyKeepsPoke(u1) && !f3.api.breedSupplyKeepsPoke(longe) && !f3.api.breedSupplyKeepsPoke(ivAlto), 'fora da venda só as escolhidas');
+            assert(/para o futuro Q 1\.089–1\.239: 0\/2 na família/.test(f3.api.breedSupplyLine()), 'linha: ' + f3.api.breedSupplyLine());
+            famF.pokes.push(u1, u3);
+            f3.api.breedSupplyOnFamily();
+            assert(f3.api.breedSupplyWantedIds().size === 0, 'futuro cheio na família');
+            // esperando na família por 7 h não vira "parada"; quando quem sobe passa dela, conta como comida de agora
+            f3.clock.now += 7 * 3600 * 1000;
+            assert(f3.api.breedSupplyWantedIds().size === 0, 'futuro não fica parado');
+            const sem = loadBreedModule({ breedEnabled: false, breedSupply: 'comida donphan 1.089 179 150', breedSupplyStock: 2, breedSupplyFuture: 0 }, { pokes: [LIDER, u1], family: { pokes: [], items: [] } });
+            assert(sem.api.breedSupplyWantedIds().size === 0, 'futuro 0 = não guarda');
+        }
         // sem pedido: desligado
         const m0 = loadBreedModule({ breedEnabled: false, breedSupply: '', breedSupplyStock: 5 }, { pokes: [LIDER, A] });
         assert(!m0.api.breedSupplyOn() && m0.api.breedSupplyWantedIds().size === 0, 'sem pedido = desligado');
