@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.75.0
+// @version      3.76.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.75.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.76.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -1996,6 +1996,7 @@
         else if (m?.type === 'guild-action') logEvent('guild-envio', { action: m.action ?? null, dados: Object.fromEntries(Object.entries(m).filter(([k]) => k !== 'type' && k !== 'action')) });
         else if (m?.type === 'family-action') logEvent('familia-envio', { action: m.action ?? null, dir: m.dir ?? null, itemId: m.itemId ?? null, quantity: m.quantity ?? null, capturedId: m.capturedId ?? null, campos: Object.keys(m).filter(k => k !== 'type') });
         else if (m?.type === 'breedbox-move') logEvent('breedbox-envio', { dir: m.dir ?? null, n: Array.isArray(m.pokeIds) ? m.pokeIds.length : null, campos: Object.keys(m).filter(k => k !== 'type') });   // v3.49.0: Breeding Box (pela tela ou pelo script)
+        if (m?.type === 'family-action' && m.dir === 'withdraw' && m.capturedId != null && typeof breedSupplyNoteWithdraw === 'function') breedSupplyNoteWithdraw(m.capturedId);   // v3.76.0: retirada desta conta não é consumo da outra
     }
 
     // `field-kill`: soma o loot na mochila lida (estimativa até o próximo frame `inventory`). Item nunca visto = "novo" no painel.
@@ -5256,22 +5257,35 @@
     //   A ordem é a maior quality primeiro (serve por mais gerações, porque quem sobe só cresce ~0,01 por geração). Com o estoque
     //   faltando e comida no box/fila, a viagem do relógio leva a tarefa `guardar` (`breedSupplyTripWanted`). Funciona mesmo com o
     //   breeding desta conta desligado. Caso 18 do teste.
+    //   v3.76.0 (pedido do usuário em 09/12/2026: "não dá para automatizar? vou ter que copiar o pedido a cada quanto tempo?" — conta2
+    //   faz o breeding e NUNCA caça; a conta3 abastece só quando falta): o pedido envelhece (quem sobe ganha ~0,01 de Q por geração,
+    //   ~12 gerações/dia com 1.300 abates/h), então a conta que abastece ESTIMA sozinha a quality atual de quem sobe (`breedSupplyEst`):
+    //   cada Pokémon da espécie que some do depósito da família sem ter sido retirado por esta conta (`breedSupplyNoteWithdraw`) e que
+    //   servia = comida consumida pelo breeding da outra conta = uma geração → estimativa = max(estimativa + 0,01, Q da comida + 0,005).
+    //   O pedido também traz o teto (`breedMaxQ` da outra conta): estimativa no teto = pedido concluído. Comida na família há mais de 6 h
+    //   sem ser consumida (`BREED_SUPPLY_STALE_MS`) não conta no estoque (pode ter ficado baixa demais), com no máximo 2× o estoque da
+    //   espécie parado lá. Estado em `localStorage.pgDiscordNotifyBreedSupply` (por pedido; colar um pedido novo recomeça). Caso 18 do teste.
     const BREED_SUPPLY_RETRY_MS = 30 * 60 * 1000;
+    const BREED_SUPPLY_KEY = 'pgDiscordNotifyBreedSupply';
+    const BREED_SUPPLY_GROWTH = 0.01;                  // Q que quem sobe ganha por geração (conta3: 1,014 → 1,084 em 8 gerações)
+    const BREED_SUPPLY_STALE_MS = 6 * 60 * 60 * 1000;  // ~3 gerações a 1.300 abates/h
     function breedSupplyParse(text) {
         const out = [];
         for (const raw of String(text || '').split(/\r?\n/)) {
-            const m = raw.trim().match(/^(?:comida\s+)?([^\s\d][^\s]*)\s+(\d+(?:[.,]\d+)?)\s+(\d+)(?:\s+(\d+))?\s*$/i);
+            const m = raw.trim().match(/^(?:comida\s+)?([^\s\d][^\s]*)\s+(\d+(?:[.,]\d+)?)\s+(\d+)(?:\s+(\d+))?(?:\s+(\d+[.,]\d+))?\s*$/i);
             if (!m) continue;
             const q = parseFloat(m[2].replace(',', '.')), iv = parseInt(m[3], 10), ivMax = m[4] ? parseInt(m[4], 10) : 0;
+            const teto = m[5] ? parseFloat(m[5].replace(',', '.')) : 0;
             if (!(q > 0) || !(iv > 0)) continue;
-            out.push({ especie: normalize(m[1]).replace(/[^a-z0-9]+/g, '_'), q, iv, ivMax });
+            const especie = normalize(m[1]).replace(/[^a-z0-9]+/g, '_');
+            out.push({ especie, q, iv, ivMax, teto: teto > q ? teto : 0, key: `${especie}|${q}|${iv}` });
         }
         return out;
     }
     function breedSupplyList(d) { return breedSupplyParse((d || cfg).breedSupply); }
     function breedSupplyStock(d) { const v = Number((d || cfg).breedSupplyStock); return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0; }
     function breedSupplyOn(d) { return breedSupplyList(d).length > 0 && breedSupplyStock(d) > 0; }
-    // Texto do pedido desta conta (linhagens com quem sobe conhecido e não concluídas).
+    // Texto do pedido desta conta (linhagens com quem sobe conhecido e não concluídas): espécie, Q e IV de quem sobe, teto de IV, teto de Q.
     function breedSupplyText(d) {
         d = d || cfg;
         const out = [];
@@ -5281,33 +5295,87 @@
             const nome = t?.name || l.name, q = t ? t.quality : (Number.isFinite(Number(l.pendingChild?.quality)) ? Number(l.pendingChild.quality) : Number(l.lastQ));
             const iv = t ? t.ivTotal : Number(l.lastIv);
             if (!nome || !Number.isFinite(q) || !Number.isFinite(iv)) continue;
-            out.push(`comida ${normalize(nome).replace(/[^a-z0-9]+/g, '_')} ${q.toFixed(3)} ${iv}${breedFoodIvMax(d) ? ` ${breedFoodIvMax(d)}` : ''}`);
+            const ivMax = breedFoodIvMax(d), teto = breedMaxQ(d);
+            out.push(`comida ${normalize(nome).replace(/[^a-z0-9]+/g, '_')} ${q.toFixed(3)} ${iv}${ivMax ? ` ${ivMax}` : ''}${teto > q ? ` ${teto.toFixed(3)}` : ''}`);
         }
         return out.join('\n');
     }
+    // Estado por pedido: { est, n (consumidas), seen{ id: { q, at } }, at }.
+    let breedSupplyState = (() => { try { const o = JSON.parse(localStorage.getItem(BREED_SUPPLY_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } })();
+    let breedSupplySeq = 0;
+    const breedSupplyMine = new Map();   // id → quando ESTA conta retirou da família (não é consumo da outra conta)
+    function breedSupplySave() { breedSupplySeq++; try { localStorage.setItem(BREED_SUPPLY_KEY, JSON.stringify(breedSupplyState)); } catch { /* sem localStorage */ } }
+    function breedSupplyRec(r) {
+        let o = breedSupplyState[r.key];
+        if (!o || typeof o !== 'object') { o = breedSupplyState[r.key] = { est: r.q, n: 0, seen: {}, at: Date.now() }; }
+        if (!(Number(o.est) >= r.q)) o.est = r.q;
+        if (!o.seen || typeof o.seen !== 'object') o.seen = {};
+        return o;
+    }
+    function breedSupplyEst(r) { return Number(breedSupplyRec(r).est); }
+    function breedSupplyDone(r) { return r.teto > 0 && breedSupplyEst(r) >= r.teto - BREED_Q_EPS; }
     const breedSupplyKey = (p) => normalize(p?.name || '').replace(/[^a-z0-9]+/g, '_');
-    // Pedido que `p` serve (null = nenhum). Mesmas regras da comida (breedFoodReasonQ) contra a Q/IV do pedido.
-    function breedSupplyServes(p, d) {
-        if (!p || typeof p !== 'object' || p.id == null) return null;
-        if (p.team || p.leader || p.starter || p.shiny || p.isDitto || p.locked || p.listed || p.tradeId || p.breedingBox) return null;
+    // A espécie e o IV servem para o pedido (sem olhar a Q).
+    function breedSupplyFits(p, r) {
+        if (!p || typeof p !== 'object' || p.id == null) return false;
+        if (p.team || p.leader || p.starter || p.shiny || p.isDitto || p.locked || p.listed || p.tradeId || p.breedingBox) return false;
         const q = Number(p.quality ?? NaN), iv = Number(p.ivTotal ?? NaN);
-        if (!Number.isFinite(q) || !Number.isFinite(iv)) return null;
-        const k = breedSupplyKey(p);
+        if (!Number.isFinite(q) || !Number.isFinite(iv) || breedSupplyKey(p) !== r.especie) return false;
+        return iv < r.iv && !(r.ivMax > 0 && iv >= r.ivMax);
+    }
+    function breedSupplyQOk(q, est) { return q < est - BREED_Q_EPS && q >= est - BREED_Q_GAP - BREED_Q_EPS; }
+    // Pedido que `p` serve AGORA pela estimativa (null = nenhum). Mesmas regras da comida (breedFoodReason) contra o pedido.
+    function breedSupplyServes(p, d) {
         for (const r of breedSupplyList(d)) {
-            if (r.especie !== k) continue;
-            if (q >= r.q - BREED_Q_EPS || q < r.q - BREED_Q_GAP - BREED_Q_EPS) continue;
-            if (iv >= r.iv || (r.ivMax > 0 && iv >= r.ivMax)) continue;
-            return r;
+            if (breedSupplyDone(r) || !breedSupplyFits(p, r)) continue;
+            if (breedSupplyQOk(Number(p.quality), breedSupplyEst(r))) return r;
         }
         return null;
     }
-    // Quantas comidas de cada pedido ainda faltam na família (último frame `family`).
+    // Frame `family`: Pokémon da espécie que sumiu do depósito sem esta conta retirar e que servia = comida consumida pela outra conta.
+    function breedSupplyOnFamily() {
+        const lst = breedSupplyList();
+        if (!lst.length || typeof lastFamilyDepot === 'undefined' || !lastFamilyDepot || !Array.isArray(lastFamilyDepot.pokes)) return;
+        const now = Date.now();
+        let mudou = false;
+        for (const r of lst) {
+            const o = breedSupplyRec(r);
+            const agora = new Map();
+            for (const p of lastFamilyDepot.pokes) if (breedSupplyFits(p, r)) agora.set(String(p.id), Number(p.quality));
+            for (const [id, v] of Object.entries(o.seen)) {
+                if (agora.has(id)) continue;
+                delete o.seen[id]; mudou = true;
+                const mine = breedSupplyMine.get(id);
+                if (mine && now - mine < 10 * 60 * 1000) continue;
+                if (!breedSupplyQOk(Number(v.q), Number(o.est)) && !(Number(v.q) >= Number(o.est) - BREED_Q_EPS)) continue;   // baixa demais: não era comida
+                const antes = Number(o.est);
+                o.est = Math.max(antes + BREED_SUPPLY_GROWTH, Number(v.q) + 0.005);
+                o.n = (Number(o.n) || 0) + 1;
+                logEvent('breeding-pedido', { fase: 'consumida', especie: r.especie, comidaQ: v.q, estimativa: `${antes.toFixed(3)} → ${o.est.toFixed(3)}`, consumidas: o.n, teto: r.teto || null });
+            }
+            for (const [id, q] of agora) if (!o.seen[id]) { o.seen[id] = { q, at: now }; mudou = true; }
+        }
+        // pedidos que saíram do painel
+        const keys = new Set(lst.map(r => r.key));
+        for (const k of Object.keys(breedSupplyState)) if (!keys.has(k)) { delete breedSupplyState[k]; mudou = true; }
+        if (mudou) breedSupplySave();
+    }
+    function breedSupplyNoteWithdraw(id) { if (id != null) breedSupplyMine.set(String(id), Date.now()); }
+    // Quantas comidas de cada pedido faltam na família (último frame `family`). Comida parada há > 6 h não conta; teto de 2× o estoque.
     function breedSupplyMissing(d) {
-        const stock = breedSupplyStock(d);
+        const stock = breedSupplyStock(d), now = Date.now();
         const fam = (typeof lastFamilyDepot !== 'undefined' && lastFamilyDepot && Array.isArray(lastFamilyDepot.pokes)) ? lastFamilyDepot.pokes : [];
         return breedSupplyList(d).map(r => {
-            const tem = fam.filter(p => { const x = breedSupplyServes(p, d); return x && x.especie === r.especie && x.q === r.q; }).length;
-            return { r, tem, falta: Math.max(0, stock - tem) };
+            if (breedSupplyDone(r)) return { r, tem: 0, parados: 0, falta: 0, concluido: true };
+            const o = breedSupplyRec(r), est = Number(o.est);
+            let tem = 0, parados = 0;
+            for (const p of fam) {
+                if (!breedSupplyFits(p, r) || !breedSupplyQOk(Number(p.quality), est)) continue;
+                const visto = o.seen[String(p.id)];
+                if (visto && now - Number(visto.at) > BREED_SUPPLY_STALE_MS) parados++; else tem++;
+            }
+            const falta = Math.max(0, Math.min(stock - tem, 2 * stock - tem - parados));
+            return { r, tem, parados, falta };
         });
     }
     // Ids do box + fila de capturas que vão para a família: por pedido, os `falta` de MAIOR quality.
@@ -5317,14 +5385,15 @@
         if (!breedSupplyOn(d)) return new Set();
         const fila = (typeof captureQueue !== 'undefined' && Array.isArray(captureQueue)) ? captureQueue : [];
         const famN = (typeof lastFamilyDepot !== 'undefined' && lastFamilyDepot && Array.isArray(lastFamilyDepot.pokes)) ? lastFamilyDepot.pokes.length : 0;
-        const key = `${d.breedSupply}|${breedSupplyStock(d)}|${lastPokesList.length}|${lastPokesList[0]?.id || ''}|${fila.length}|${fila.length ? fila[fila.length - 1].id : ''}|${famN}|${typeof lastFamilyAt !== 'undefined' ? lastFamilyAt : ''}|${breedPokesSeq}`;
+        const key = `${d.breedSupply}|${breedSupplyStock(d)}|${lastPokesList.length}|${lastPokesList[0]?.id || ''}|${fila.length}|${fila.length ? fila[fila.length - 1].id : ''}|${famN}|${typeof lastFamilyAt !== 'undefined' ? lastFamilyAt : ''}|${breedPokesSeq}|${breedSupplySeq}|${Math.floor(Date.now() / 600000)}`;
         if (breedSupplyCache.key === key && breedSupplyCache.list === lastPokesList) return breedSupplyCache.ids;
         const ids = new Set();
         const vistos = new Set(), pool = [];
         for (const p of lastPokesList.concat(fila)) { if (!p || p.id == null || vistos.has(String(p.id))) continue; vistos.add(String(p.id)); pool.push(p); }
         for (const m of breedSupplyMissing(d)) {
             if (!m.falta) continue;
-            const serve = pool.filter(p => { const r = breedSupplyServes(p, d); return r && r.especie === m.r.especie && r.q === m.r.q; })
+            const est = breedSupplyEst(m.r);
+            const serve = pool.filter(p => breedSupplyFits(p, m.r) && breedSupplyQOk(Number(p.quality), est))
                 .sort((a, b) => Number(b.quality) - Number(a.quality) || Number(a.ivTotal) - Number(b.ivTotal));
             for (const p of serve.slice(0, m.falta)) ids.add(String(p.id));
         }
@@ -5344,9 +5413,13 @@
         const lst = breedSupplyList(d);
         if (!lst.length) return String(d.breedSupply || '').trim() ? '⚠ Pedido inválido: use o texto copiado da outra conta ("comida espécie Q IV teto")' : 'Sem pedido: esta conta não abastece outra.';
         const temFam = typeof lastFamilyDepot !== 'undefined' && lastFamilyDepot && Array.isArray(lastFamilyDepot.pokes) && (typeof lastFamilyAt === 'undefined' || lastFamilyAt);
-        const miss = breedSupplyMissing(d);
         const ids = breedSupplyWantedIds(d);
-        return miss.map(m => `${m.r.especie} (quem sobe Q ${breedQ(m.r.q)} IV ${m.r.iv}): serve Q ${breedQ(m.r.q - BREED_Q_GAP)}–${breedQ(m.r.q)} com IV < ${m.r.ivMax ? Math.min(m.r.iv, m.r.ivMax) : m.r.iv} · ${temFam ? `${m.tem}/${breedSupplyStock(d)} na família` : 'família ainda não lida'}`).join(' · ') + ` · ${ids.size} no box/capturas para guardar`;
+        return breedSupplyMissing(d).map(m => {
+            const o = breedSupplyRec(m.r), est = Number(o.est);
+            if (m.concluido) return `${m.r.especie}: quem sobe chegou ao teto ${breedQ(m.r.teto)} (estimado) — pedido concluído`;
+            const quem = `quem sobe ~Q ${breedQ(est)}${o.n ? ` (estimado: ${o.n} comida${o.n > 1 ? 's' : ''} consumida${o.n > 1 ? 's' : ''} desde o pedido de Q ${breedQ(m.r.q)})` : ''} IV ${m.r.iv}`;
+            return `${m.r.especie} (${quem}): serve Q ${breedQ(est - BREED_Q_GAP)}–${breedQ(est)} com IV < ${m.r.ivMax ? Math.min(m.r.iv, m.r.ivMax) : m.r.iv} · ${temFam ? `${m.tem}/${breedSupplyStock(d)} na família${m.parados ? ` (+${m.parados} parada${m.parados > 1 ? 's' : ''} há mais de 6 h)` : ''}` : 'família ainda não lida'}`;
+        }).join(' · ') + ` · ${ids.size} no box/capturas para guardar`;
     }
 
     // Linhas do painel (bloco de estado).
@@ -8266,6 +8339,7 @@
         lastFamilyAt = Date.now();
         lastFamilyDepot = { pokes: Array.isArray(depot.pokes) ? depot.pokes : [], items: Array.isArray(depot.items) ? depot.items : [] };
         breedOnFamily();
+        if (typeof breedSupplyOnFamily === 'function') breedSupplyOnFamily();   // v3.76.0: estima quem sobe da outra conta pelo que some da família
         if (!familyPending) return;
         const achou = familyPending.check(depot);
         if (achou) familyPending.resolve({ ok: true });
@@ -13141,7 +13215,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                     </div>
                     <div class="dn-section">
                         <h3>🤝 Abastecer o breeding de outra conta (pela família)</h3>
-                        <p class="dn-help">Na conta que faz o breeding, clique em "📋 Copiar pedido de comida" e cole aqui, na conta que captura. Ela guarda na família só as capturas que servem de comida para aquele breeding (mesmas regras: quality até 0,15 abaixo de quem sobe, IV menor e abaixo do teto, nunca shiny), até o estoque abaixo — maior quality primeiro. O resto segue as regras de sempre da venda e do guardar. Na conta do breeding, deixe "Pegar da família também" ligado. Quem sobe cresce ~0,01 de quality por geração: copie o pedido de novo de vez em quando.</p>
+                        <p class="dn-help">Na conta que faz o breeding, clique em "📋 Copiar pedido de comida" e cole aqui, na conta que captura. Ela guarda na família só as capturas que servem de comida para aquele breeding (mesmas regras: quality até 0,15 abaixo de quem sobe, IV menor e abaixo do teto, nunca shiny), até o estoque abaixo — maior quality primeiro. O resto segue as regras de sempre da venda e do guardar. Na conta do breeding, deixe "Pegar da família também" ligado. Basta copiar o pedido UMA vez: esta conta acompanha sozinha quanto quem sobe cresceu, pelas comidas que somem da família (~+0,01 de quality por geração), e para no teto de quality da outra conta. Copie de novo só se mudar a linhagem ou o teto.</p>
                         <label class="dn-field"><span>Pedido</span><textarea id="pg-dn-breed-supply" class="dn-input" rows="2" spellcheck="false" placeholder="comida geodude 1.220 181 170"></textarea></label>
                         <div class="dn-inline">Manter na família até <input id="pg-dn-breed-supply-stock" class="dn-input dn-input--sm" type="number" min="0" max="200"> comidas que servem <span class="dn-hint">(0 = desligado)</span></div>
                         <div class="dn-status col" id="pg-dn-breed-supply-status"></div>

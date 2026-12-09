@@ -941,7 +941,7 @@ function loadBreedModule(cfg, init) {
     };
     const factory = new Function(...Object.keys(ctx), 'let huntSlug = ' + JSON.stringify(init.huntSlug || null) + ';' + String.fromCharCode(10) + mod + `
         return {
-            breedSupplyParse, breedSupplyText, breedSupplyServes, breedSupplyWantedIds, breedSupplyKeepsPoke, breedSupplyTripWanted, breedSupplyLine, breedSupplyOn,
+            breedSupplyParse, breedSupplyText, breedSupplyServes, breedSupplyWantedIds, breedSupplyKeepsPoke, breedSupplyTripWanted, breedSupplyLine, breedSupplyOn, breedSupplyOnFamily, breedSupplyNoteWithdraw,
             breedHuntTick, breedHuntOnPending, breedHuntOnCapture, breedHuntLine, breedHuntOnHuntChange,
             get breedHuntNeed() { return breedHuntNeed; },
             get breedHuntTarget() { return breedHuntTarget; },

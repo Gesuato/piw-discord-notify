@@ -681,10 +681,47 @@ function fakeApi(opts) {
         assert(ids.length === 1 && ids[0] === 'C', 'estoque 2, 1 já na família: guarda só 1, o de maior quality: ' + JSON.stringify(ids));
         assert(m3.api.breedSupplyKeepsPoke(C) && !m3.api.breedSupplyKeepsPoke(A), 'só o escolhido fica fora da venda');
         assert(/1 comida para o breeding de outra conta/.test(m3.api.breedSupplyTripWanted() || ''), 'pede a carona guardar: ' + m3.api.breedSupplyTripWanted());
-        assert(/donphan \(quem sobe Q 1\.466 IV 126\): serve Q 1\.316–1\.466 com IV < 126 · 1\/2 na família · 1 no box/.test(m3.api.breedSupplyLine()), 'linha do painel: ' + m3.api.breedSupplyLine());
+        assert(/donphan \(quem sobe ~Q 1\.466 IV 126\): serve Q 1\.316–1\.466 com IV < 126 · 1\/2 na família · 1 no box/.test(m3.api.breedSupplyLine()), 'linha do painel: ' + m3.api.breedSupplyLine());
         // a família chegou ao estoque: nada mais é guardado nem segurado
         m3.state.family.pokes.push(P({ id: 'fam2', quality: 1.42, ivTotal: 100 }));
         assert(m3.api.breedSupplyWantedIds().size === 0 && !m3.api.breedSupplyKeepsPoke(C) && m3.api.breedSupplyTripWanted() === null, 'estoque cheio: nada a guardar');
+        // v3.76.0: o pedido traz o teto e a conta que abastece estima quem sobe pelo que some da família
+        {
+            const c4t = Object.assign({}, c4, { breedMaxQ: 1.795 });
+            const t4 = loadBreedModule(c4t, { pokes: [LIDER, TRONCO] });
+            assert(t4.api.breedSupplyText() === 'comida donphan 1.466 126 150 1.795', 'pedido com teto: ' + t4.api.breedSupplyText());
+            const r = t4.api.breedSupplyParse('comida donphan 1.466 126 1.795')[0];
+            assert(r.ivMax === 0 && r.teto === 1.795, 'teto sem teto de IV: ' + JSON.stringify(r));
+            const f1 = P({ id: 'f1', quality: 1.40, ivTotal: 100 }), f2 = P({ id: 'f2', quality: 1.43, ivTotal: 100 }), alto = P({ id: 'alto', quality: 1.50, ivTotal: 100 });
+            const G = P({ id: 'G', quality: 1.47, ivTotal: 100 });
+            const fam = { pokes: [f1, f2, alto], items: [] };
+            const s3 = loadBreedModule({ breedEnabled: false, breedSupply: 'comida donphan 1.466 126 150 1.795', breedSupplyStock: 2 }, { pokes: [LIDER, G], family: fam });
+            s3.api.breedSupplyOnFamily();
+            assert(!s3.api.breedSupplyServes(G) && s3.api.breedSupplyWantedIds().size === 0, 'Q 1,47 ainda não serve e a família tem 2');
+            // a outra conta consumiu f1 (sumiu sem esta conta retirar): uma geração → estimativa max(1,466 + 0,01, 1,40 + 0,005) = 1,476
+            fam.pokes.splice(0, 1);
+            s3.api.breedSupplyOnFamily();
+            assert(s3.state.logs.some(([k, d]) => k === 'breeding-pedido' && d.fase === 'consumida' && /1\.466 → 1\.476/.test(d.estimativa)), 'consumo estimado: ' + JSON.stringify(s3.state.logs.filter(([k]) => k === 'breeding-pedido')));
+            assert(s3.api.breedSupplyServes(G) && [...s3.api.breedSupplyWantedIds()].join() === 'G', 'com a estimativa nova, Q 1,47 serve e falta 1');
+            assert(/quem sobe ~Q 1\.476 \(estimado: 1 comida consumida/.test(s3.api.breedSupplyLine()), 'linha: ' + s3.api.breedSupplyLine());
+            // retirada feita por ESTA conta não conta como consumo
+            s3.api.breedSupplyNoteWithdraw('f2');
+            fam.pokes.splice(0, 1);
+            s3.api.breedSupplyOnFamily();
+            assert(s3.state.logs.filter(([k]) => k === 'breeding-pedido').length === 1, 'retirada própria não é consumo');
+            // comida parada há mais de 6 h não conta no estoque
+            fam.pokes.push(P({ id: 'f3', quality: 1.45, ivTotal: 100 }), P({ id: 'f4', quality: 1.44, ivTotal: 100 }));
+            s3.api.breedSupplyOnFamily();
+            assert(s3.api.breedSupplyWantedIds().size === 0, 'estoque cheio');
+            s3.clock.now += 7 * 3600 * 1000;
+            assert([...s3.api.breedSupplyWantedIds()].join() === 'G', 'parada há 7 h não conta: guarda de novo');
+            // estimativa no teto = pedido concluído
+            const s4 = loadBreedModule({ breedEnabled: false, breedSupply: 'comida donphan 1.790 126 150 1.795', breedSupplyStock: 2 }, { pokes: [LIDER], family: { pokes: [P({ id: 'h', quality: 1.70, ivTotal: 100 })], items: [] } });
+            s4.api.breedSupplyOnFamily();
+            s4.state.family.pokes.length = 0;
+            s4.api.breedSupplyOnFamily();
+            assert(/pedido concluído/.test(s4.api.breedSupplyLine()) && s4.api.breedSupplyWantedIds().size === 0, 'teto: ' + s4.api.breedSupplyLine());
+        }
         // sem pedido: desligado
         const m0 = loadBreedModule({ breedEnabled: false, breedSupply: '', breedSupplyStock: 5 }, { pokes: [LIDER, A] });
         assert(!m0.api.breedSupplyOn() && m0.api.breedSupplyWantedIds().size === 0, 'sem pedido = desligado');

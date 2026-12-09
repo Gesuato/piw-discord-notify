@@ -456,6 +456,12 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   'comida para outra conta') e vão para a família no guardar mesmo com "Pokémon → família" desligado (`depositPokesOn`; com ele
   desligado `depositPokeReason` devolve 'guardar Pokémon desligado' para o resto); o resto segue as regras normais (decisão do usuário).
   Carona `guardar` em `tripAugment` (`breedSupplyTripWanted`, 30 min depois do último guardar). Caso 18 do teste.
+  v3.76.0 (pedido do usuário: "vou ter que copiar o pedido a cada quanto tempo?" — conta2 faz o breeding e NUNCA caça, conta3 abastece):
+  copia-se UMA vez. O pedido traz o teto de Q (`breedMaxQ`, 5º campo decimal) e a conta que abastece ESTIMA quem sobe
+  (`breedSupplyEst`, `localStorage.pgDiscordNotifyBreedSupply` por pedido): Pokémon da espécie (IV ok) que some do depósito da família
+  sem esta conta ter retirado (`breedSupplyNoteWithdraw` em `handleOutgoing`) = comida consumida = estimativa max(+0,01, Q da comida
+  + 0,005) (`breedSupplyOnFamily`, chamado no frame `family`; log `breeding-pedido { fase:'consumida' }`). Estimativa no teto = pedido
+  concluído. Comida parada na família há > 6 h não conta no estoque (máx. 2× o estoque parado). Caso 18 do teste.
   v3.49.0 (mudança do JOGO, 26/10/2026, vista no outro PC: "Comida em criação … porém não tem nada sendo incubado" — cotação e última
   viagem falhando com "Os dois pais precisam estar na Breeding Box — separe-os na aba Breeding Box do Depósito"): o Depósito ganhou a
   aba 🥚 **Breeding Box** e só quem está nela cota/cruza no centro (`docs/mensagens-do-jogo.md` → "Breeding Box"). `pokes[].breedingBox`
