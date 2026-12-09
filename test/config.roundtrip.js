@@ -50,7 +50,7 @@ const rica = {
   // v3.53.0 (Mercado Global; got round-trip pelo item+preço)
   marketFlipEnabled: true, marketFlipItem: 'Bronze Boss Token', marketFlipBuyMax: 1, marketFlipSellPrice: 109999999, marketFlipDiamondMax: 7000000, marketFlipKeep: 3, marketFlipBuyGold: 8000000,
   marketEnabled: true, marketList: [{ item: 'Rare Candy', qty: 100, max: 5000, cur: 'GOLD', got: 10 }, { item: 'Ultra Ball', qty: 50, max: 1200, cur: 'DIAMONDS', got: 0 }], marketEveryMin: 4, marketEveryMaxMin: 9, marketKeepGold: 250000, marketKeepDiamonds: 30, marketToFamily: false,
-  breedEnabled: true, breedLines: [{ id: 'tronco1', name: 'Donphan', speciesId: 232, gen: 2, q0: 1.466, iv0: 126, lastQ: 1.48, lastIv: 126, food: { id: 'comida1', name: 'Donphan', speciesId: 232, gen: 1, q0: 1.3, iv0: 100, familia: false } }, null], breedFoodIvMax: 140, breedKeepMax: 25, breedFamily: false, breedDouble: false, breedFoodBreed: true, breedFoodMinQ: 1.7, breedMaxQ: 1.95, breedHuntFood: true, breedHuntBall: '4', breedHuntMax: 60, breedHuntBack: false,
+  breedEnabled: true, breedLines: [{ id: 'tronco1', name: 'Donphan', speciesId: 232, gen: 2, q0: 1.466, iv0: 126, lastQ: 1.48, lastIv: 126, food: { id: 'comida1', name: 'Donphan', speciesId: 232, gen: 1, q0: 1.3, iv0: 100, familia: false } }, null], breedFoodIvMax: 140, breedKeepMax: 25, breedFamily: false, breedDouble: false, breedFoodBreed: true, breedFoodMinQ: 1.7, breedMaxQ: 1.95, breedHuntFood: true, breedHuntBall: '4', breedHuntMax: 60, breedHuntBack: false, breedSupply: 'comida geodude 1.220 181 170', breedSupplyStock: 3,
 };
 setTimeout(() => {
   const w1 = boot(rica, { pgDiscordNotifyDrops: JSON.stringify([120, 7]) });

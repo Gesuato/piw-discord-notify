@@ -662,5 +662,33 @@ function fakeApi(opts) {
         assert(o.state.switches.length === 0 && !o.api.breedPlanned[TRONCO.id] && o.api.breedHuntLine() === null, 'desligada: não caça nem usa a fila');
     }
 
-    console.log('OK breeding.test — filtro da comida (Q e IV menores, teto, família), checklist da cotação (donorId/growth/baseQuality), teto de protegidos (v3.47.0), comida em criação (v3.48.0), Breeding Box (v3.49.0), teto de quality (v3.57.0), caça da comida (v3.74.0), plano + viagem, cidade (stones e comida da família, Breeding Box, POST breed), parado/retry, hatch e filho');
+    // 18) v3.75.0: abastecer o breeding de outra conta pela família — a conta do breeding copia o pedido; a que captura guarda só o que
+    //     serve, até o estoque (contando o que já serve na família), maior quality primeiro; o resto segue as regras normais
+    {
+        const c4 = { breedEnabled: true, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedFamily: true, breedDouble: false };
+        const m4 = loadBreedModule(c4, { pokes: [LIDER, TRONCO] });
+        const pedido = m4.api.breedSupplyText();
+        assert(pedido === 'comida donphan 1.466 126 150', 'pedido copiado: ' + pedido);
+        const parsed = m4.api.breedSupplyParse(['donphan 1,466 126', 'lixo', 'comida Rhyhorn 1.9 150 140'].join(String.fromCharCode(10)));
+        assert(parsed.length === 2 && parsed[0].q === 1.466 && parsed[0].ivMax === 0 && parsed[1].especie === 'rhyhorn' && parsed[1].ivMax === 140, 'parse aceita vírgula, sem "comida" e ignora lixo: ' + JSON.stringify(parsed));
+        const A = P({ id: 'A', quality: 1.40, ivTotal: 100 }), B = P({ id: 'B', quality: 1.35, ivTotal: 110 }), C = P({ id: 'C', quality: 1.45, ivTotal: 90 });
+        const D = P({ id: 'D', quality: 1.20, ivTotal: 90 }), E = P({ id: 'E', quality: 1.40, ivTotal: 130 }), F = P({ id: 'F', quality: 1.40, ivTotal: 90, shiny: true });
+        const famPoke = P({ id: 'fam1', quality: 1.33, ivTotal: 95 });
+        const c3 = { breedEnabled: false, breedSupply: pedido, breedSupplyStock: 2 };
+        const m3 = loadBreedModule(c3, { pokes: [LIDER, A, B, C, D, E, F], family: { pokes: [famPoke], items: [] } });
+        assert(m3.api.breedSupplyServes(A) && !m3.api.breedSupplyServes(D) && !m3.api.breedSupplyServes(E) && !m3.api.breedSupplyServes(F), 'serve: faixa de Q, IV < quem sobe e < teto, nunca shiny');
+        const ids = [...m3.api.breedSupplyWantedIds()];
+        assert(ids.length === 1 && ids[0] === 'C', 'estoque 2, 1 já na família: guarda só 1, o de maior quality: ' + JSON.stringify(ids));
+        assert(m3.api.breedSupplyKeepsPoke(C) && !m3.api.breedSupplyKeepsPoke(A), 'só o escolhido fica fora da venda');
+        assert(/1 comida para o breeding de outra conta/.test(m3.api.breedSupplyTripWanted() || ''), 'pede a carona guardar: ' + m3.api.breedSupplyTripWanted());
+        assert(/donphan \(quem sobe Q 1\.466 IV 126\): serve Q 1\.316–1\.466 com IV < 126 · 1\/2 na família · 1 no box/.test(m3.api.breedSupplyLine()), 'linha do painel: ' + m3.api.breedSupplyLine());
+        // a família chegou ao estoque: nada mais é guardado nem segurado
+        m3.state.family.pokes.push(P({ id: 'fam2', quality: 1.42, ivTotal: 100 }));
+        assert(m3.api.breedSupplyWantedIds().size === 0 && !m3.api.breedSupplyKeepsPoke(C) && m3.api.breedSupplyTripWanted() === null, 'estoque cheio: nada a guardar');
+        // sem pedido: desligado
+        const m0 = loadBreedModule({ breedEnabled: false, breedSupply: '', breedSupplyStock: 5 }, { pokes: [LIDER, A] });
+        assert(!m0.api.breedSupplyOn() && m0.api.breedSupplyWantedIds().size === 0, 'sem pedido = desligado');
+    }
+
+    console.log('OK breeding.test — filtro da comida (Q e IV menores, teto, família), checklist da cotação (donorId/growth/baseQuality), teto de protegidos (v3.47.0), comida em criação (v3.48.0), Breeding Box (v3.49.0), teto de quality (v3.57.0), caça da comida (v3.74.0), abastecer outra conta (v3.75.0), plano + viagem, cidade (stones e comida da família, Breeding Box, POST breed), parado/retry, hatch e filho');
 })().catch(e => { console.error(e); process.exit(1); });

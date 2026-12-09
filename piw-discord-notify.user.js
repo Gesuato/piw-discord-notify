@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.74.2
+// @version      3.75.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.74.2';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.75.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -147,6 +147,8 @@
         breedHuntFood: false,   // v3.74.0 ...caçar a espécie quando nenhuma comida servir: vai para a hunt dela, captura e volta quando uma captura serve
         breedHuntBall: 'auto',  // ...bola da caça: 'auto' = última usada (senão Poke Ball), id da bola, ou 'off' = não joga (Auto-Catch do jogo)
         breedHuntMax: 100,      // ...capturas da espécie sem nenhuma servir antes de desistir por 6 h; 0 = sem limite
+        breedSupply: '',        // v3.75.0 ...pedido de comida de OUTRA conta (colado do botão "Copiar pedido de comida" dela): "comida <espécie> <Q> <IV> [teto]", uma linha por linhagem
+        breedSupplyStock: 5,    // ...quantas comidas que servem manter no depósito da família (para de guardar ao chegar lá)
         breedHuntBack: true,    // v3.74.1 ...voltar assim que a comida for encontrada (v3.74.2: para a hunt padrão da aba Compras); desligado = fica caçando a espécie
         guildDonateGold: 0,     // v3.31.0 Guild (aba 🛡): gold a doar por dia para a próxima vaga (0 = não doa; o jogo limita a 500.000/dia por membro)
         guildDonateKeep: 0,     // ...gold que fica sempre na conta (não doa o que faria o saldo cair abaixo disto)
@@ -2387,6 +2389,7 @@
         const at = recentCaptureIds.get(String(p.id));
         if (at && Date.now() - at < POKE_SELL_RECENT_MS) return 'capturado agora';
         if (typeof clanKeepsSpecies === 'function' && clanKeepsSpecies(Number(p.speciesId))) return 'tarefa do clã';
+        if (typeof breedSupplyKeepsPoke === 'function' && breedSupplyKeepsPoke(p, d)) return 'comida para outra conta (vai para a família)';   // v3.75.0
         if (typeof breedKeepsPoke === 'function' && breedKeepsPoke(p)) return 'breeding';   // v3.29.0: quem sobe e a espécie dele (v3.47.0: até o teto `breedKeepMax`)
         const keepQ = pokeSellKeepQ(d), q = Number(p.quality);
         if (keepQ && Number.isFinite(q) && q >= keepQ) return `qualidade ${q} ≥ ${keepQ}`;   // v3.34.0: piso de qualidade
@@ -5241,6 +5244,111 @@
         return '🎯 Caça da comida ligada · nenhuma linhagem sem comida agora';
     }
 
+    // ---- abastecer o breeding de outra conta pela família (v3.75.0) ----
+    //   Pedido do usuário em 09/12/2026: "se eu estiver capturando com a conta 3 e breedando com a conta 4, como fazer a conta 3 guardar
+    //   somente o necessário para o estado atual do breeding?". As contas não compartilham config (decisão de set/2026); o elo é o
+    //   depósito da FAMÍLIA, de onde a conta do breeding já tira comida (`breedFamily`). A conta do breeding copia o pedido (botão
+    //   "📋 Copiar pedido de comida": `comida <espécie> <Q de quem sobe> <IV de quem sobe> <teto de IV da comida>`, uma linha por linhagem,
+    //   `breedSupplyText`); a conta que captura cola em `cfg.breedSupply`. Captura que SERVE o pedido (mesmas regras da comida:
+    //   `breedSupplyServes`) e que falta no estoque (`breedSupplyStock`, padrão 5, contando o que já serve no último frame da família)
+    //   fica fora da venda (`pokeSellReason` → 'comida para outra conta') e vai para a família no guardar da viagem, mesmo com "Pokémon →
+    //   família" desligado; as que passam do estoque e o resto seguem as regras normais (decisão do usuário: o pedido só ACRESCENTA).
+    //   A ordem é a maior quality primeiro (serve por mais gerações, porque quem sobe só cresce ~0,01 por geração). Com o estoque
+    //   faltando e comida no box/fila, a viagem do relógio leva a tarefa `guardar` (`breedSupplyTripWanted`). Funciona mesmo com o
+    //   breeding desta conta desligado. Caso 18 do teste.
+    const BREED_SUPPLY_RETRY_MS = 30 * 60 * 1000;
+    function breedSupplyParse(text) {
+        const out = [];
+        for (const raw of String(text || '').split(/\r?\n/)) {
+            const m = raw.trim().match(/^(?:comida\s+)?([^\s\d][^\s]*)\s+(\d+(?:[.,]\d+)?)\s+(\d+)(?:\s+(\d+))?\s*$/i);
+            if (!m) continue;
+            const q = parseFloat(m[2].replace(',', '.')), iv = parseInt(m[3], 10), ivMax = m[4] ? parseInt(m[4], 10) : 0;
+            if (!(q > 0) || !(iv > 0)) continue;
+            out.push({ especie: normalize(m[1]).replace(/[^a-z0-9]+/g, '_'), q, iv, ivMax });
+        }
+        return out;
+    }
+    function breedSupplyList(d) { return breedSupplyParse((d || cfg).breedSupply); }
+    function breedSupplyStock(d) { const v = Number((d || cfg).breedSupplyStock); return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0; }
+    function breedSupplyOn(d) { return breedSupplyList(d).length > 0 && breedSupplyStock(d) > 0; }
+    // Texto do pedido desta conta (linhagens com quem sobe conhecido e não concluídas).
+    function breedSupplyText(d) {
+        d = d || cfg;
+        const out = [];
+        for (const l of breedActiveLines(d)) {
+            if (breedLineDone(l, d)) continue;
+            const t = breedTrunk(l);
+            const nome = t?.name || l.name, q = t ? t.quality : (Number.isFinite(Number(l.pendingChild?.quality)) ? Number(l.pendingChild.quality) : Number(l.lastQ));
+            const iv = t ? t.ivTotal : Number(l.lastIv);
+            if (!nome || !Number.isFinite(q) || !Number.isFinite(iv)) continue;
+            out.push(`comida ${normalize(nome).replace(/[^a-z0-9]+/g, '_')} ${q.toFixed(3)} ${iv}${breedFoodIvMax(d) ? ` ${breedFoodIvMax(d)}` : ''}`);
+        }
+        return out.join('\n');
+    }
+    const breedSupplyKey = (p) => normalize(p?.name || '').replace(/[^a-z0-9]+/g, '_');
+    // Pedido que `p` serve (null = nenhum). Mesmas regras da comida (breedFoodReasonQ) contra a Q/IV do pedido.
+    function breedSupplyServes(p, d) {
+        if (!p || typeof p !== 'object' || p.id == null) return null;
+        if (p.team || p.leader || p.starter || p.shiny || p.isDitto || p.locked || p.listed || p.tradeId || p.breedingBox) return null;
+        const q = Number(p.quality ?? NaN), iv = Number(p.ivTotal ?? NaN);
+        if (!Number.isFinite(q) || !Number.isFinite(iv)) return null;
+        const k = breedSupplyKey(p);
+        for (const r of breedSupplyList(d)) {
+            if (r.especie !== k) continue;
+            if (q >= r.q - BREED_Q_EPS || q < r.q - BREED_Q_GAP - BREED_Q_EPS) continue;
+            if (iv >= r.iv || (r.ivMax > 0 && iv >= r.ivMax)) continue;
+            return r;
+        }
+        return null;
+    }
+    // Quantas comidas de cada pedido ainda faltam na família (último frame `family`).
+    function breedSupplyMissing(d) {
+        const stock = breedSupplyStock(d);
+        const fam = (typeof lastFamilyDepot !== 'undefined' && lastFamilyDepot && Array.isArray(lastFamilyDepot.pokes)) ? lastFamilyDepot.pokes : [];
+        return breedSupplyList(d).map(r => {
+            const tem = fam.filter(p => { const x = breedSupplyServes(p, d); return x && x.especie === r.especie && x.q === r.q; }).length;
+            return { r, tem, falta: Math.max(0, stock - tem) };
+        });
+    }
+    // Ids do box + fila de capturas que vão para a família: por pedido, os `falta` de MAIOR quality.
+    let breedSupplyCache = { key: '', ids: new Set() };
+    function breedSupplyWantedIds(d) {
+        d = d || cfg;
+        if (!breedSupplyOn(d)) return new Set();
+        const fila = (typeof captureQueue !== 'undefined' && Array.isArray(captureQueue)) ? captureQueue : [];
+        const famN = (typeof lastFamilyDepot !== 'undefined' && lastFamilyDepot && Array.isArray(lastFamilyDepot.pokes)) ? lastFamilyDepot.pokes.length : 0;
+        const key = `${d.breedSupply}|${breedSupplyStock(d)}|${lastPokesList.length}|${lastPokesList[0]?.id || ''}|${fila.length}|${fila.length ? fila[fila.length - 1].id : ''}|${famN}|${typeof lastFamilyAt !== 'undefined' ? lastFamilyAt : ''}|${breedPokesSeq}`;
+        if (breedSupplyCache.key === key && breedSupplyCache.list === lastPokesList) return breedSupplyCache.ids;
+        const ids = new Set();
+        const vistos = new Set(), pool = [];
+        for (const p of lastPokesList.concat(fila)) { if (!p || p.id == null || vistos.has(String(p.id))) continue; vistos.add(String(p.id)); pool.push(p); }
+        for (const m of breedSupplyMissing(d)) {
+            if (!m.falta) continue;
+            const serve = pool.filter(p => { const r = breedSupplyServes(p, d); return r && r.especie === m.r.especie && r.q === m.r.q; })
+                .sort((a, b) => Number(b.quality) - Number(a.quality) || Number(a.ivTotal) - Number(b.ivTotal));
+            for (const p of serve.slice(0, m.falta)) ids.add(String(p.id));
+        }
+        breedSupplyCache = { key, ids, list: lastPokesList };
+        return ids;
+    }
+    function breedSupplyKeepsPoke(p, d) { return Boolean(p && p.id != null) && breedSupplyWantedIds(d).has(String(p.id)); }
+    // Carona `guardar` na viagem do relógio: tem comida pedida no box/fila e o estoque da família ainda não chegou lá.
+    function breedSupplyTripWanted() {
+        if (!breedSupplyOn()) return null;
+        if (typeof lastDeposit !== 'undefined' && lastDeposit && Date.now() - lastDeposit.at < BREED_SUPPLY_RETRY_MS) return null;
+        const n = breedSupplyWantedIds().size;
+        return n ? `${n} comida${n > 1 ? 's' : ''} para o breeding de outra conta` : null;
+    }
+    function breedSupplyLine(d) {
+        d = d || cfg;
+        const lst = breedSupplyList(d);
+        if (!lst.length) return String(d.breedSupply || '').trim() ? '⚠ Pedido inválido: use o texto copiado da outra conta ("comida espécie Q IV teto")' : 'Sem pedido: esta conta não abastece outra.';
+        const temFam = typeof lastFamilyDepot !== 'undefined' && lastFamilyDepot && Array.isArray(lastFamilyDepot.pokes) && (typeof lastFamilyAt === 'undefined' || lastFamilyAt);
+        const miss = breedSupplyMissing(d);
+        const ids = breedSupplyWantedIds(d);
+        return miss.map(m => `${m.r.especie} (quem sobe Q ${breedQ(m.r.q)} IV ${m.r.iv}): serve Q ${breedQ(m.r.q - BREED_Q_GAP)}–${breedQ(m.r.q)} com IV < ${m.r.ivMax ? Math.min(m.r.iv, m.r.ivMax) : m.r.iv} · ${temFam ? `${m.tem}/${breedSupplyStock(d)} na família` : 'família ainda não lida'}`).join(' · ') + ` · ${ids.size} no box/capturas para guardar`;
+    }
+
     // Linhas do painel (bloco de estado).
     function breedStatus(d) {
         d = d || cfg;
@@ -7220,7 +7328,8 @@
         const n = normalize(name || '');
         return familyList(d).find(e => (e.id && e.id === Number(id)) || (n && normalize(e.name) === n)) || null;
     }
-    function depositWanted(d) { d = d || cfg; return Boolean(d.depositItems || d.depositPokes || familyList(d).length || (typeof marketFamilyOn === 'function' && marketFamilyOn(d))); }
+    function depositWanted(d) { d = d || cfg; return Boolean(d.depositItems || d.depositPokes || familyList(d).length || (typeof marketFamilyOn === 'function' && marketFamilyOn(d)) || (typeof breedSupplyOn === 'function' && breedSupplyOn(d))); }
+    const depositPokesOn = () => cfg.depositPokes === 'family' || (typeof breedSupplyOn === 'function' && breedSupplyOn());   // v3.75.0: comida pedida por outra conta
     // v3.59.0: lista da família + itens comprados no Mercado Global (`marketToFamily`), sem repetir id; os do mercado levam `mercado: true`.
     function depositList(d) {
         const lista = familyList(d);
@@ -7297,6 +7406,8 @@
         if (!d.depositPokesRare && p.shiny) return 'shiny';
         const at = recentCaptureIds.get(String(p.id));
         if (at && Date.now() - at < POKE_SELL_RECENT_MS) return 'capturado agora';
+        if (typeof breedSupplyKeepsPoke === 'function' && breedSupplyKeepsPoke(p, d)) return null;   // v3.75.0: comida pedida por outra conta vai sempre
+        if (d.depositPokes !== 'family') return 'guardar Pokémon desligado';
         if (typeof clanKeepsSpecies === 'function' && clanKeepsSpecies(Number(p.speciesId))) return 'tarefa do clã';
         if (typeof breedKeepsPoke === 'function' && breedKeepsPoke(p)) return 'breeding';
         if (d.pokeSellEnabled && !pokeSellReason(p, d)) return 'vai ser vendido';
@@ -7353,7 +7464,7 @@
         const familiaNaConta = () => movs > 0;
         const pararFamilia = (motivo) => !DEPOSIT_PERSONAL_RE.test(motivo || '') && FAMILY_STOP.test(motivo || '');
         try {
-            if (lista.length || cfg.depositItems === 'family' || cfg.depositPokes === 'family') {
+            if (lista.length || cfg.depositItems === 'family' || depositPokesOn()) {
                 // Sem resposta ao family-get, `lastFamily` segue null e parecia "sem família" (bobosky, 02/10/2026, com o
                 // jogo lento). Agora: tenta de novo com espera maior e, ainda mudo, diz que o jogo não respondeu.
                 let veio = await waitFrame(() => lastFamilyAt, () => sendGame({ type: 'family-get' }), DEPOSIT_WAIT_MS);
@@ -7410,7 +7521,7 @@
             // v3.59.0: o comprado no Mercado passou pela mochila com movimentos sobrando: a carona `guardar` não precisa mais sair
             if (mochilaOk && familiaNaConta() && typeof marketFamilyDeposited === 'function' && typeof marketFamilyOn === 'function' && marketFamilyOn()) marketFamilyDeposited();
             // 2) Pokémon (só família), com a lista relida depois da venda
-            if (cfg.depositPokes === 'family' && familiaNaConta()) {
+            if (depositPokesOn() && familiaNaConta()) {
                 await waitFrame(() => lastPokesAt, () => sendGame({ type: 'pokes-get' }), DEPOSIT_WAIT_MS);
                 for (const p of depositPokeCandidates(cfg)) {
                     if (!familiaNaConta()) break;
@@ -7735,6 +7846,10 @@
         if (!has('jenny') && typeof invJennyWanted === 'function' && invJennyWanted()) needs.push(['jenny', { dados: null, motivo: 'carona' }]);
         if (!has('breeding') && typeof breedWanted === 'function' && breedWanted()) needs.push(['breeding', { dados: null, motivo: 'carona' }]);
         if (!has('guardar') && typeof marketFamilyWanted === 'function' && marketFamilyWanted()) needs.push(['guardar', { dados: null, motivo: 'itens comprados no Mercado Global para a família' }]);   // v3.59.0
+        if (!has('guardar') && typeof breedSupplyTripWanted === 'function') {   // v3.75.0: comida para o breeding de outra conta
+            const sup = breedSupplyTripWanted();
+            if (sup) needs.push(['guardar', { dados: null, motivo: sup }]);
+        }
         if (!has('guardar') && typeof depositFamilyListWanted === 'function') {   // v3.71.2: lista da família na mochila também faz a viagem sair
             const fam = depositFamilyListWanted();
             if (fam) needs.push(['guardar', { dados: null, motivo: `lista da família na mochila (${fam})` }]);
@@ -13021,7 +13136,15 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <div class="dn-inline">Bola da caça <select id="pg-dn-breed-hunt-ball" class="dn-select"><option value="auto">A última usada (senão Poke Ball)</option>${Object.entries(BALL_NAMES).map(([id, n]) => `<option value="${id}">${n}</option>`).join('')}<option value="off">Não jogar (Auto-Catch do jogo)</option></select> · desiste por 6 h depois de <input id="pg-dn-breed-hunt-max" class="dn-input dn-input--sm" type="number" min="0" max="5000"> capturas sem servir <span class="dn-hint">(0 = nunca desiste)</span></div>
                         <div class="dn-inline">Só vira comida quem já tem quality a partir de <input id="pg-dn-breed-foodminq" class="dn-input dn-input--sm" type="number" min="0" step="0.01" placeholder="0 = qualquer"> <span class="dn-hint">(ex.: 1,7 — quem está abaixo não é escolhido para virar comida; evita gastar gold e stones subindo um Q baixo por dezenas de gerações)</span></div>
                         <div class="dn-status col" id="pg-dn-breed-food"></div>
+                        <div class="dn-row"><button type="button" class="dn-btn dn-btn--sm" id="pg-dn-breed-copyreq" title="Copia o pedido de comida desta conta para colar na conta que captura.">📋 Copiar pedido de comida</button></div>
                         <p class="dn-help">O jogo só aceita par com até 0,15 de diferença de quality. Shiny, time, inicial, Ditto, travado e anunciado no mercado nunca viram comida. Usa primeiro a comida mais fraca que serve (a de quality baixa deixa de servir quando quem sobe cresce). A lista acima vem do último frame do box e da última leitura da família (botão ↻ acima); com quem sobe dentro do ovo ela é uma prévia. "Criar comida": quando quem sobe passa de uma quality que captura nenhuma alcança (ex.: Q 1,96 só come Q 1,81–1,96), o script escolhe o melhor da espécie abaixo da faixa (IV menor que o de quem sobe, porque o filho herda o IV dele) e sobe a quality dele com comida própria até servir; quem sobe espera parado e come o resultado. Quem vira comida e a faixa dele também ficam fora da venda. Desde 26/10/2026 o jogo só cota e cruza quem está na aba <b>Breeding Box</b> do Depósito: na viagem o script separa quem sobe e a comida lá antes de cotar (quem está na Breeding Box não é vendido nem vai para a família; os filhotes nascem lá).</p>
+                    </div>
+                    <div class="dn-section">
+                        <h3>🤝 Abastecer o breeding de outra conta (pela família)</h3>
+                        <p class="dn-help">Na conta que faz o breeding, clique em "📋 Copiar pedido de comida" e cole aqui, na conta que captura. Ela guarda na família só as capturas que servem de comida para aquele breeding (mesmas regras: quality até 0,15 abaixo de quem sobe, IV menor e abaixo do teto, nunca shiny), até o estoque abaixo — maior quality primeiro. O resto segue as regras de sempre da venda e do guardar. Na conta do breeding, deixe "Pegar da família também" ligado. Quem sobe cresce ~0,01 de quality por geração: copie o pedido de novo de vez em quando.</p>
+                        <label class="dn-field"><span>Pedido</span><textarea id="pg-dn-breed-supply" class="dn-input" rows="2" spellcheck="false" placeholder="comida geodude 1.220 181 170"></textarea></label>
+                        <div class="dn-inline">Manter na família até <input id="pg-dn-breed-supply-stock" class="dn-input dn-input--sm" type="number" min="0" max="200"> comidas que servem <span class="dn-hint">(0 = desligado)</span></div>
+                        <div class="dn-status col" id="pg-dn-breed-supply-status"></div>
                     </div>
                 </section>
                 <section class="dn-pane" data-pane="guild" hidden>
@@ -13412,6 +13535,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 breedFoodBreed: $('#pg-dn-breed-foodbreed').checked,
                 breedFoodMinQ: breedFoodMinQ({ breedFoodMinQ: $('#pg-dn-breed-foodminq').value }),
                 breedMaxQ: breedMaxQ({ breedMaxQ: $('#pg-dn-breed-maxq').value }),   // v3.57.0
+                breedSupply: $('#pg-dn-breed-supply').value.trim(),   // v3.75.0
+                breedSupplyStock: Math.max(0, parseInt($('#pg-dn-breed-supply-stock').value, 10) || 0),
                 breedHuntFood: $('#pg-dn-breed-hunt').checked,   // v3.74.0
                 breedHuntBall: $('#pg-dn-breed-hunt-ball').value || 'auto',
                 breedHuntMax: Math.max(0, parseInt($('#pg-dn-breed-hunt-max').value, 10) || 0),
@@ -14009,6 +14134,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             renderBreedSelects();
             $('#pg-dn-breed-status').innerHTML = breedStatus(d).map(l => `<div>${breedEsc(l)}</div>`).join('') || '<div class="dim">—</div>';
             const linhas = breedFoodStatus(d);
+            $('#pg-dn-breed-supply-status').textContent = breedSupplyLine(d);   // v3.75.0
             $('#pg-dn-breed-food').innerHTML = linhas.length ? linhas.map(l => `<div class="${l.ok ? 'ok' : 'dim'}">${breedEsc(l.text)}</div>`).join('') : '<div class="dim">Escolha quem sobe para ver a comida.</div>';
         }
         onBreedChange = () => { if (!panel.hidden) renderBreed(); };
@@ -14085,6 +14211,15 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             logEvent('pokes-get', { motivo: 'botão Atualizar box (breeding)', hunt: huntSlug || null, enviado: ok, familia: fam });
             flash(ok ? 'Pedi a lista do box ao jogo (na hunt ele pode não responder; na cidade responde).' : 'Socket do jogo não rastreado.', ok ? 'info' : 'warn');
             if (cfg.breedEnabled) setTimeout(() => breedTick(true), 1500);
+        };
+        $('#pg-dn-breed-copyreq').onclick = () => {   // v3.75.0
+            const txt = breedSupplyText(current());
+            if (!txt) { flash('⚠ Sem linhagem com quem sobe conhecido (ou todas concluídas): nada para pedir.', 'warn'); return; }
+            copyText(txt).then(ok => {
+                logEvent('breeding-pedido-copiado', { pedido: txt, copiou: ok });
+                if (ok) flash(`✔ Pedido copiado: ${txt.replace(/\n/g, ' · ')} — cole na aba 🥚 Breeding da conta que captura.`, 'ok', 6000);
+                else flash(`⚠ Não copiou; copie à mão: ${txt.replace(/\n/g, ' · ')}`, 'warn');
+            });
         };
         $('#pg-dn-team-refresh').onclick = () => {
             lastPokesReqAt = 0;
@@ -14640,6 +14775,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-breed-foodbreed').checked = Boolean(cfg.breedFoodBreed);
             $('#pg-dn-breed-foodminq').value = breedFoodMinQ(cfg) || '';
             $('#pg-dn-breed-maxq').value = breedMaxQ(cfg) || '';   // v3.57.0
+            $('#pg-dn-breed-supply').value = cfg.breedSupply || '';   // v3.75.0
+            $('#pg-dn-breed-supply-stock').value = breedSupplyStock(cfg);
             $('#pg-dn-breed-hunt').checked = Boolean(cfg.breedHuntFood);   // v3.74.0
             $('#pg-dn-breed-hunt-ball').value = cfg.breedHuntBall || 'auto';
             $('#pg-dn-breed-hunt-max').value = breedHuntMax(cfg);

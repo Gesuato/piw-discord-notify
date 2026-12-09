@@ -447,6 +447,15 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   fica na hunt da espécie; desistir, desligar a caça e "sem hunt" voltam sempre.
   v3.74.2 (pedido do usuário em 09/12/2026): a volta vai para a **Hunt padrão** da aba Compras (`cityIdleHunt`, `breedHuntBackTarget`),
   não para a hunt de antes (podia ser a Daily ou a invasão); sem hunt padrão vale a de antes, nunca `rocket_`/`raid_`/`_boss`/`pesca`/hunt da Daily.
+  v3.75.0 (pedido do usuário em 09/12/2026: "conta 3 captura, conta 4 faz breeding — a conta 3 deve guardar só o necessário"): **abastecer
+  outra conta pela família**. Sem config compartilhada; o elo é o depósito da família (a conta do breeding precisa de `breedFamily`).
+  Botão "📋 Copiar pedido de comida" (`breedSupplyText`: `comida <espécie> <Q> <IV> [teto]`, uma linha por linhagem não concluída) na conta
+  do breeding; a que captura cola em `cfg.breedSupply` (bloco 🤝 da aba Breeding) com `cfg.breedSupplyStock` (padrão 5, 0 = desligado).
+  `breedSupplyServes` = regras da comida contra o pedido; `breedSupplyWantedIds` = por pedido, os que faltam no estoque (conta o que já
+  serve no último frame `family`), maior quality primeiro, do box + `captureQueue`. Esses ficam fora da venda (`pokeSellReason` →
+  'comida para outra conta') e vão para a família no guardar mesmo com "Pokémon → família" desligado (`depositPokesOn`; com ele
+  desligado `depositPokeReason` devolve 'guardar Pokémon desligado' para o resto); o resto segue as regras normais (decisão do usuário).
+  Carona `guardar` em `tripAugment` (`breedSupplyTripWanted`, 30 min depois do último guardar). Caso 18 do teste.
   v3.49.0 (mudança do JOGO, 26/10/2026, vista no outro PC: "Comida em criação … porém não tem nada sendo incubado" — cotação e última
   viagem falhando com "Os dois pais precisam estar na Breeding Box — separe-os na aba Breeding Box do Depósito"): o Depósito ganhou a
   aba 🥚 **Breeding Box** e só quem está nela cota/cruza no centro (`docs/mensagens-do-jogo.md` → "Breeding Box"). `pokes[].breedingBox`
