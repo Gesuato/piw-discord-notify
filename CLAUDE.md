@@ -465,6 +465,7 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   v3.77.0 (pedido do usuário: a conta3 vendia Aron de Q 1,14–1,21 com quem sobe em 1,089): **comida para o futuro** — `cfg.breedSupplyFuture`
   (padrão 5, 0 = não guarda): Q de [estimativa, estimativa + 0,15) e abaixo do teto do pedido (`breedSupplyFutOk`), menor Q primeiro, estoque
   próprio na família; o relógio das 6 h de "parada" só começa quando ela entra na faixa de agora (`seen[id].nowAt`).
+  v3.78.0: com o breeding desta conta ligado, quem `breedKeepsPoke` protege (quem sobe e a comida própria) nunca entra no abastecimento.
   v3.49.0 (mudança do JOGO, 26/10/2026, vista no outro PC: "Comida em criação … porém não tem nada sendo incubado" — cotação e última
   viagem falhando com "Os dois pais precisam estar na Breeding Box — separe-os na aba Breeding Box do Depósito"): o Depósito ganhou a
   aba 🥚 **Breeding Box** e só quem está nela cota/cruza no centro (`docs/mensagens-do-jogo.md` → "Breeding Box"). `pokes[].breedingBox`

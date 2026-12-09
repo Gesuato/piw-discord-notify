@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.77.0
+// @version      3.78.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.77.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.78.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -5403,7 +5403,9 @@
         if (breedSupplyCache.key === key && breedSupplyCache.list === lastPokesList) return breedSupplyCache.ids;
         const ids = new Set();
         const vistos = new Set(), pool = [];
-        for (const p of lastPokesList.concat(fila)) { if (!p || p.id == null || vistos.has(String(p.id))) continue; vistos.add(String(p.id)); pool.push(p); }
+        // v3.78.0: o breeding DESTA conta vem primeiro — quem sobe e a comida que ela guarda para si (`breedKeepsPoke`) nunca vão para a outra
+        const proprio = (p) => Boolean(d.breedEnabled) && typeof breedKeepsPoke === 'function' && breedKeepsPoke(p);
+        for (const p of lastPokesList.concat(fila)) { if (!p || p.id == null || vistos.has(String(p.id)) || proprio(p)) continue; vistos.add(String(p.id)); pool.push(p); }
         for (const m of breedSupplyMissing(d)) {
             const est = breedSupplyEst(m.r);
             if (m.falta) {

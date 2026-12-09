@@ -740,6 +740,12 @@ function fakeApi(opts) {
             const sem = loadBreedModule({ breedEnabled: false, breedSupply: 'comida donphan 1.089 179 150', breedSupplyStock: 2, breedSupplyFuture: 0 }, { pokes: [LIDER, u1], family: { pokes: [], items: [] } });
             assert(sem.api.breedSupplyWantedIds().size === 0, 'futuro 0 = não guarda');
         }
+        // v3.78.0: a conta que abastece também faz breeding da MESMA espécie: quem sobe e a comida dela ficam com ela
+        {
+            const comidaPropria = P({ id: 'cp', quality: 1.40, ivTotal: 100 });
+            const o3 = loadBreedModule({ breedEnabled: true, breedLines: [{ id: TRONCO.id, gen: 0 }], breedFoodIvMax: 150, breedSupply: 'comida donphan 1.466 126 150', breedSupplyStock: 2 }, { pokes: [LIDER, TRONCO, comidaPropria], family: { pokes: [], items: [] } });
+            assert(o3.api.breedKeepsPoke(comidaPropria) && o3.api.breedSupplyWantedIds().size === 0, 'breeding próprio primeiro: ' + [...o3.api.breedSupplyWantedIds()]);
+        }
         // sem pedido: desligado
         const m0 = loadBreedModule({ breedEnabled: false, breedSupply: '', breedSupplyStock: 5 }, { pokes: [LIDER, A] });
         assert(!m0.api.breedSupplyOn() && m0.api.breedSupplyWantedIds().size === 0, 'sem pedido = desligado');
