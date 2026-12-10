@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.80.0
+// @version      3.81.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.80.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.81.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -5303,7 +5303,10 @@
     const BREED_SUPPLY_RETRY_MS = 30 * 60 * 1000;
     const BREED_SUPPLY_KEY = 'pgDiscordNotifyBreedSupply';
     const BREED_SUPPLY_GROWTH = 0.01;                  // Q que quem sobe ganha por geração (conta3: 1,014 → 1,084 em 8 gerações)
-    const BREED_SUPPLY_STALE_MS = 6 * 60 * 60 * 1000;  // ~3 gerações a 1.300 abates/h
+    //   v3.81.0: "parada" deixou de ser por tempo (6 h): com 1 ovo a cada ~2–3 h e estoque 5, a 5ª comida espera ~12 h NA FILA, contava como
+    //   parada e a conta ia caçar com a família cheia. Agora é parada só a comida que o breeding PULOU: ele come a mais fraca que serve
+    //   primeiro, então consumo de uma comida de Q maior com esta ainda lá = pulo (`seen[id].skip`); 2 pulos = parada.
+    const BREED_SUPPLY_SKIPS = 2;
     function breedSupplyParse(text) {
         const out = [];
         for (const raw of String(text || '').split(/\r?\n/)) {
@@ -5383,6 +5386,7 @@
             const o = breedSupplyRec(r);
             const agora = new Map();
             for (const p of lastFamilyDepot.pokes) if (breedSupplyFits(p, r)) agora.set(String(p.id), Number(p.quality));
+            const consumidas = [];
             for (const [id, v] of Object.entries(o.seen)) {
                 if (agora.has(id)) continue;
                 delete o.seen[id]; mudou = true;
@@ -5390,9 +5394,18 @@
                 if (mine && now - mine < 10 * 60 * 1000) continue;
                 if (!breedSupplyQOk(Number(v.q), Number(o.est)) && !(Number(v.q) >= Number(o.est) - BREED_Q_EPS)) continue;   // baixa demais: não era comida
                 const antes = Number(o.est);
+                consumidas.push({ q: Number(v.q), est: antes });
                 o.est = Math.max(antes + BREED_SUPPLY_GROWTH, Number(v.q) + 0.005);
                 o.n = (Number(o.n) || 0) + 1;
                 logEvent('breeding-pedido', { fase: 'consumida', especie: r.especie, comidaQ: v.q, estimativa: `${antes.toFixed(3)} → ${o.est.toFixed(3)}`, consumidas: o.n, teto: r.teto || null });
+            }
+            // v3.81.0: o breeding come a mais fraca que serve; se comeu uma de Q maior e esta (que já servia) ficou, ela foi pulada
+            for (const c of consumidas) {
+                for (const [id, q] of agora) {
+                    const v = o.seen[id];
+                    if (!v || !(q < c.q - BREED_Q_EPS) || !breedSupplyQOk(q, c.est)) continue;
+                    v.skip = (Number(v.skip) || 0) + 1; mudou = true;
+                }
             }
             for (const [id, q] of agora) {
                 if (!o.seen[id]) { o.seen[id] = { q, at: now }; mudou = true; }
@@ -5405,9 +5418,9 @@
         if (mudou) breedSupplySave();
     }
     function breedSupplyNoteWithdraw(id) { if (id != null) breedSupplyMine.set(String(id), Date.now()); }
-    // Quantas comidas de cada pedido faltam na família (último frame `family`). Comida parada há > 6 h não conta; teto de 2× o estoque.
+    // Quantas comidas de cada pedido faltam na família (último frame `family`). Comida que o breeding pulou 2x não conta; teto de 2× o estoque.
     function breedSupplyMissing(d) {
-        const stock = breedSupplyStock(d), fut = breedSupplyFuture(d), now = Date.now();
+        const stock = breedSupplyStock(d), fut = breedSupplyFuture(d);
         const fam = (typeof lastFamilyDepot !== 'undefined' && lastFamilyDepot && Array.isArray(lastFamilyDepot.pokes)) ? lastFamilyDepot.pokes : [];
         return breedSupplyList(d).map(r => {
             if (breedSupplyDone(r)) return { r, tem: 0, parados: 0, falta: 0, futuro: 0, faltaFuturo: 0, concluido: true };
@@ -5419,8 +5432,7 @@
                 if (breedSupplyFutOk(q, est, r)) { futuro++; continue; }
                 if (!breedSupplyQOk(q, est)) continue;
                 const visto = o.seen[String(p.id)];
-                const desde = visto ? Number(visto.nowAt || visto.at) : 0;
-                if (desde && now - desde > BREED_SUPPLY_STALE_MS) parados++; else tem++;
+                if (visto && Number(visto.skip) >= BREED_SUPPLY_SKIPS) parados++; else tem++;
             }
             const falta = Math.max(0, Math.min(stock - tem, 2 * stock - tem - parados));
             return { r, tem, parados, falta, futuro, faltaFuturo: Math.max(0, fut - futuro) };
@@ -5562,7 +5574,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             if (m.concluido) return `${m.r.especie}: quem sobe chegou ao teto ${breedQ(m.r.teto)} (estimado) — pedido concluído`;
             const quem = `quem sobe ~Q ${breedQ(est)}${o.n ? ` (estimado: ${o.n} comida${o.n > 1 ? 's' : ''} consumida${o.n > 1 ? 's' : ''} desde o pedido de Q ${breedQ(m.r.q)})` : ''} IV ${m.r.iv}`;
             const futTxt = breedSupplyFuture(d) ? ` · para o futuro Q ${breedQ(est)}–${breedQ(m.r.teto > 0 ? Math.min(est + BREED_Q_GAP, m.r.teto) : est + BREED_Q_GAP)}${temFam ? `: ${m.futuro}/${breedSupplyFuture(d)} na família` : ''}` : '';
-            return `${m.r.especie} (${quem}): serve Q ${breedQ(est - BREED_Q_GAP)}–${breedQ(est)} com IV < ${m.r.ivMax ? Math.min(m.r.iv, m.r.ivMax) : m.r.iv} · ${temFam ? `${m.tem}/${breedSupplyStock(d)} na família${m.parados ? ` (+${m.parados} parada${m.parados > 1 ? 's' : ''} há mais de 6 h)` : ''}` : 'família ainda não lida'}${futTxt}`;
+            return `${m.r.especie} (${quem}): serve Q ${breedQ(est - BREED_Q_GAP)}–${breedQ(est)} com IV < ${m.r.ivMax ? Math.min(m.r.iv, m.r.ivMax) : m.r.iv} · ${temFam ? `${m.tem}/${breedSupplyStock(d)} na família${m.parados ? ` (+${m.parados} pulada${m.parados > 1 ? 's' : ''} pelo breeding)` : ''}` : 'família ainda não lida'}${futTxt}`;
         }).join(' · ') + ` · ${ids.size} no box/capturas para guardar`;
     }
 

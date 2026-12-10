@@ -473,6 +473,8 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   v3.80.0 (usuário: "as capturas são no máximo 1.8", conta4 caçando Omanyte para quem sobe em 1,803): `BREED_WILD_MAX_Q` 1,8 fixo —
   com Q de quem sobe − 0,15 ≥ 1,8 nenhuma captura serve e a caça (própria e do abastecimento) não sai (`breedHuntWildOk`; log
   `breeding-caca { fase:'captura-nao-alcanca' }`, painel manda criar comida). Abaixo disso caça normal (raro perto de 1,8: o limite é `breedHuntMax`).
+  v3.81.0: a regra das 6 h SAIU — com 1 ovo a cada ~2–3 h e estoque 5, comida esperando na fila virava "parada" e a conta caçava com a
+  família cheia. Parada agora = comida que o breeding PULOU 2x (consumiu uma de Q maior com ela lá; `seen[id].skip`, `BREED_SUPPLY_SKIPS`).
   v3.49.0 (mudança do JOGO, 26/10/2026, vista no outro PC: "Comida em criação … porém não tem nada sendo incubado" — cotação e última
   viagem falhando com "Os dois pais precisam estar na Breeding Box — separe-os na aba Breeding Box do Depósito"): o Depósito ganhou a
   aba 🥚 **Breeding Box** e só quem está nela cota/cruza no centro (`docs/mensagens-do-jogo.md` → "Breeding Box"). `pokes[].breedingBox`

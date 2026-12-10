@@ -709,12 +709,20 @@ function fakeApi(opts) {
             fam.pokes.splice(0, 1);
             s3.api.breedSupplyOnFamily();
             assert(s3.state.logs.filter(([k]) => k === 'breeding-pedido').length === 1, 'retirada própria não é consumo');
-            // comida parada há mais de 6 h não conta no estoque
+            // v3.81.0: esperar na fila (horas) NÃO é parada; parada = a comida que o breeding pulou 2x (comeu uma de Q maior)
             fam.pokes.push(P({ id: 'f3', quality: 1.45, ivTotal: 100 }), P({ id: 'f4', quality: 1.44, ivTotal: 100 }));
             s3.api.breedSupplyOnFamily();
             assert(s3.api.breedSupplyWantedIds().size === 0, 'estoque cheio');
-            s3.clock.now += 7 * 3600 * 1000;
-            assert([...s3.api.breedSupplyWantedIds()].join() === 'G', 'parada há 7 h não conta: guarda de novo');
+            s3.clock.now += 12 * 3600 * 1000;
+            s3.api.breedSupplyOnFamily();
+            assert(s3.api.breedSupplyWantedIds().size === 0, 'esperando 12 h na família: segue contando');
+            for (const [id, q] of [['f5', 1.46], ['f6', 1.465]]) {
+                fam.pokes.push(P({ id, quality: q, ivTotal: 100 }));
+                s3.api.breedSupplyOnFamily();
+                fam.pokes.splice(fam.pokes.findIndex(p => p.id === id), 1);   // o breeding comeu a de Q maior e deixou f4
+                s3.api.breedSupplyOnFamily();
+            }
+            assert([...s3.api.breedSupplyWantedIds()].join() === 'G', 'f4 pulada 2x não conta: guarda de novo: ' + s3.api.breedSupplyLine());
             // estimativa no teto = pedido concluído
             const s4 = loadBreedModule({ breedEnabled: false, breedSupply: 'comida donphan 1.790 126 150 1.795', breedSupplyStock: 2 }, { pokes: [LIDER], family: { pokes: [P({ id: 'h', quality: 1.70, ivTotal: 100 })], items: [] } });
             s4.api.breedSupplyOnFamily();
