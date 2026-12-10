@@ -210,5 +210,42 @@ const lastCreate = (state) => [...state.calls].reverse().find(c => c.body && (c.
         assert(t.state.logs.filter(([k]) => k === 'dungeon-erro').length === 1 && t.api.dgRetryAt > t.clock.now, '13: 2ª recusa = falha com espera');
     }
 
+    // 14) v3.82.0: limite de chaves por ciclo — bateu, cura e volta para a hunt; não começa outro até "Jogar agora" (ou o intervalo)
+    {
+        const { api, state, clock } = loadDungeonModule({ dungeonMaxRuns: 2 }, { huntSlug: 'rhyhorn', game: { keys: { [BRONZE]: 5 } } });
+        await api.dgTick();
+        assert(starts(state) === 1, '14: 1ª corrida');
+        state.endRun('win'); await api.dgTick();
+        assert(starts(state) === 2, '14: 2ª corrida');
+        assert(/2\/2 corridas|1\/2 corrida/.test(api.dgStatus()), '14: status mostra o limite: ' + api.dgStatus());
+        state.endRun('win'); await api.dgTick();
+        assert(starts(state) === 2 && !api.dgCycle, '14: parou no limite com 3 chaves sobrando');
+        assert(state.switches.some(s => s.slug === 'rhyhorn' && s.origem === 'dungeon-volta'), '14: voltou para a hunt');
+        assert(state.hooks.some(h => /limite de 2 chaves feito/.test(h.content) && /2 corridas/.test(h.content)), '14: avisou o fim: ' + JSON.stringify(state.hooks.map(h => h.content)));
+        assert(state.game.keys[BRONZE] === 3, '14: chaves sobraram na mochila');
+        // tiques seguintes: não começa ciclo novo
+        clock.now += 60 * 60e3; await api.dgTick(); await api.dgTick();
+        assert(starts(state) === 2 && !api.dgCycle && /Jogar agora/.test(api.dgStatus()), '14: espera o Jogar agora: ' + api.dgStatus());
+        // recarga lembra o limite feito
+        const t2 = loadDungeonModule({ dungeonMaxRuns: 2 }, { huntSlug: 'rhyhorn', store: state.store, game: { keys: { [BRONZE]: 3 } } });
+        await t2.api.dgTick();
+        assert(starts(t2.state) === 0, '14: recarga não recomeça');
+        // Jogar agora: outro ciclo de 2
+        api.dgNow(); await new Promise(r => setImmediate(r));
+        assert(starts(state) === 3 && api.dgCycle && api.dgCycle.started === 1, '14: Jogar agora começa outro ciclo');
+        // com intervalo: volta sozinho depois de 6 h
+        const r = loadDungeonModule({ dungeonMaxRuns: 1, dungeonRepeatHours: 6 }, { huntSlug: 'rhyhorn', game: { keys: { [BRONZE]: 3 } } });
+        await r.api.dgTick(); r.state.endRun('win'); await r.api.dgTick();
+        assert(starts(r.state) === 1 && !r.api.dgCycle, '14: limite 1 feito');
+        r.clock.now += 3 * 3600e3; await r.api.dgTick();
+        assert(starts(r.state) === 1 && /outro ciclo em 3 h/.test(r.api.dgStatus()), '14: ainda no intervalo: ' + r.api.dgStatus());
+        r.clock.now += 3 * 3600e3 + 1000; await r.api.dgTick();
+        assert(starts(r.state) === 2, '14: depois de 6 h começa outro ciclo');
+        // limite 0 = comportamento antigo (até acabarem)
+        const z = loadDungeonModule({ dungeonMaxRuns: 0 }, { huntSlug: 'rhyhorn', game: { keys: { [BRONZE]: 3 } } });
+        for (let i = 0; i < 4; i++) { await z.api.dgTick(); if (z.state.game.activeRunId) z.state.endRun('win'); }
+        assert(starts(z.state) === 3, '14: sem limite gasta as 3');
+    }
+
     console.log('dungeon.test: ok');
 })().catch(err => { console.error(err); process.exit(1); });
