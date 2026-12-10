@@ -691,6 +691,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `POST /api/game/depot/move { itemId, dir:'withdraw' }`, pilha inteira) e depois a família (`dgFetchStored`, log `dungeon-chaves-guardadas`).
   O usuário confirmou que a corrida SÓ sai na cidade (janela: "Online, em cidade, fora de hunt"); recusa do start que fala de cidade/hunt
   (`DG_CITY_ERR_RE`) = `leave-hunt` + `set-city` na marra e tenta de novo 1x sem contar falha (casos 12–13 do teste).
+  v3.82.0 (pedido do usuário em 09/12/2026: "rodar x número de chaves somente e voltar para a hunt quando terminar"): `cfg.dungeonMaxRuns`
+  ("Usar no máximo N chaves por ciclo", 0 = até acabarem) e `cfg.dungeonRepeatHours` ("outro ciclo a cada N h", 0 = só pelo "Jogar agora").
+  `dgCycle.started` ≥ limite (checado em `dgStep` com a corrida terminada) = `dgFinish('limite de N chaves feito')` (cura, volta, aviso) e
+  `dgDoneAt` (persistido em `pgDiscordNotifyDungeon`, sobrevive à recarga) segura ciclo novo (`dgDoneWait`/`dgDoneNote`) até "Jogar agora"
+  (`dgNow` zera) ou o intervalo passar; limite 0 ignora `dgDoneAt`. Chaves que sobram ficam na mochila. Log `dungeon-limite`. Caso 14 do teste.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10
   Johto), tudo por REST — `GET /api/game/gyms` (`details[].owned/cooldownMs/bonus.state/npcTeam`, `badges/total`, `badgePerk` = +1% XP
