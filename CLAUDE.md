@@ -696,6 +696,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `dgCycle.started` ≥ limite (checado em `dgStep` com a corrida terminada) = `dgFinish('limite de N chaves feito')` (cura, volta, aviso) e
   `dgDoneAt` (persistido em `pgDiscordNotifyDungeon`, sobrevive à recarga) segura ciclo novo (`dgDoneWait`/`dgDoneNote`) até "Jogar agora"
   (`dgNow` zera) ou o intervalo passar; limite 0 ignora `dgDoneAt`. Chaves que sobram ficam na mochila. Log `dungeon-limite`. Caso 14 do teste.
+  v3.83.0 (pedido do usuário em 09/12/2026: "upar o Pokémon principal até o lv X" NAS DUNGEONS; ao chegar, parar e voltar): `cfg.dungeonLeaderLevel`
+  (0 = desligado). Nível do líder pelo frame `pokes` (`pokesSnapshot()`; `dgLeaderFresh` manda `pokes-get` e espera até 6 s quando a lista é de
+  antes do fim da última corrida — `dgLeaderNeedAt` — ou tem > 5 min). No ciclo, líder ≥ alvo = `dgFinish` (log `dungeon-nivel`); fora, não começa
+  (espera "já está no lv"); trocar o líder por um mais baixo libera. Lista nunca lida/jogo mudo = segue. `dungeon-fim` traz `xp` (`last.xp`,
+  formato não visto). Caso 15 do teste (harness: `init.team`/`state.team`, `init.pokesReply`).
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10
   Johto), tudo por REST — `GET /api/game/gyms` (`details[].owned/cooldownMs/bonus.state/npcTeam`, `badges/total`, `badgePerk` = +1% XP

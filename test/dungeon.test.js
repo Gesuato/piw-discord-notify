@@ -247,5 +247,34 @@ const lastCreate = (state) => [...state.calls].reverse().find(c => c.body && (c.
         assert(starts(z.state) === 3, '14: sem limite gasta as 3');
     }
 
+    // 15) v3.83.0: parar quando o líder chegar ao lv X — confere o time entre as corridas; no nível, encerra e volta; já no nível, não começa
+    {
+        const lead = (lv) => [{ id: 'p1', name: 'Rhyhorn', level: lv, team: true, leader: true, slot: 0 }, { id: 'p2', name: 'Onix', level: 5, team: true, slot: 1 }];
+        const { api, state } = loadDungeonModule({ dungeonLeaderLevel: 50 }, { huntSlug: 'rhyhorn', team: lead(40), game: { keys: { [BRONZE]: 5 } } });
+        await api.dgTick();
+        assert(starts(state) === 1, '15: líder lv 40 < 50, começa');
+        state.endRun('win'); await api.dgTick();
+        assert(state.sent.some(m => m.type === 'pokes-get'), '15: releu o time depois da corrida');
+        assert(starts(state) === 2, '15: ainda abaixo, 2ª corrida');
+        state.team = lead(51);   // a corrida subiu o líder
+        state.endRun('win'); await api.dgTick();
+        assert(starts(state) === 2 && !api.dgCycle, '15: chegou ao 50, parou');
+        assert(state.switches.some(s => s.slug === 'rhyhorn' && s.origem === 'dungeon-volta'), '15: voltou para a hunt');
+        assert(state.hooks.some(h => /Rhyhorn chegou ao lv 51 \(alvo 50\)/.test(h.content)), '15: avisou: ' + JSON.stringify(state.hooks.map(h => h.content)));
+        assert(/líder Rhyhorn lv 51\/50/.test(api.dgKeysLine()), '15: linha das chaves mostra o líder: ' + api.dgKeysLine());
+        // líder já no nível: não começa ciclo
+        const t = loadDungeonModule({ dungeonLeaderLevel: 50 }, { huntSlug: 'rhyhorn', team: lead(60), game: { keys: { [BRONZE]: 5 } } });
+        await t.api.dgTick();
+        assert(starts(t.state) === 0 && !t.api.dgCycle && /já está no lv 60/.test(t.api.dgWaitNote || ''), '15: já no nível não começa: ' + t.api.dgWaitNote);
+        // troca o líder por um mais baixo: volta a rodar
+        t.state.team = [{ id: 'p2', name: 'Onix', level: 5, team: true, leader: true, slot: 0 }];
+        t.clock.now += 6 * 60e3; t.api.dgNow(); await new Promise(r => setImmediate(r));
+        assert(starts(t.state) === 1, '15: líder novo abaixo do alvo, roda');
+        // time nunca lido e jogo mudo: segue (não trava)
+        const u = loadDungeonModule({ dungeonLeaderLevel: 50 }, { huntSlug: 'rhyhorn', pokesReply: false, game: { keys: { [BRONZE]: 1 } } });
+        await u.api.dgTick();
+        assert(starts(u.state) === 1, '15: sem lista, segue');
+    }
+
     console.log('dungeon.test: ok');
 })().catch(err => { console.error(err); process.exit(1); });

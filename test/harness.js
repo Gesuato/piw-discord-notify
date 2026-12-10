@@ -1727,6 +1727,8 @@ function loadDungeonModule(cfg, init) {
     const g = Object.assign({ access: 'public', level: 300, keys: {}, family: {}, depot: {}, cityFails: 0, runs: 0, activeRunId: null, last: null, party: null }, init.game || {});
     let familyAt = 1;
     const state = { logs: [], hooks: [], sent: [], switches: [], withdraws: [], calls: [], store, clock, game: g, env: { tripRunning: false, hold: false, raid: null, inv: false } };
+    // v3.83.0: `init.team` = time do frame `pokes` (mutável em `state.team`); `pokes-get` responde (state.pokesReply = false = mudo)
+    state.team = init.team || []; state.pokesSeq = 0; state.pokesAt = init.team ? clock.now : 0; state.pokesReply = init.pokesReply;
     state.endRun = (outcome, extra) => {
         g.last = Object.assign({ runId: g.activeRunId, ended: true, outcome: outcome || 'win', left: false, contribOk: true, dungeonKey: g.sel?.dungeonKey, tab: g.sel?.tab, difficulty: g.sel?.difficulty,
             chestCount: (outcome || 'win') === 'win' ? 3 : 0, chosen: null, chestUntil: clock.now + 30e3, chests: [{ itemId: 90324, qty: 120 }, { itemId: 90323, qty: 30 }, { itemId: 21288, qty: 1 }] }, extra || {});
@@ -1750,8 +1752,10 @@ function loadDungeonModule(cfg, init) {
             state.sent.push(obj);
             if (obj.type === 'leave-hunt' && apiRef) apiRef.setHunt(null);
             if (obj.type === 'family-get' && init.familyReply !== false) familyAt = clock.now + 1;
+            if (obj.type === 'pokes-get' && state.pokesReply !== false) { state.pokesAt = clock.now; state.pokesSeq++; }
             return true;
         },
+        pokesSnapshot: () => ({ list: state.team, seq: state.pokesSeq, at: state.pokesAt }),
         nudgeClientToCity: () => true,
         switchHunt: (slug, tentativa, origem) => { state.switches.push({ slug, origem }); if (apiRef) apiRef.setHunt(slug); return true; },
         idleTarget: () => (init.idleSlug ? { slug: init.idleSlug } : null),
