@@ -601,3 +601,12 @@ Janela `cdx-window` (botão do dock ao lado do Álbum), constantes no módulo co
 - Bônus de página de Pokémon (só ao matar/capturar a espécie): Bronze +1% XP, Prata +2% XP e +2% loot, Ouro +3% XP, loot e ×1,03 captura. Item:
   +1/2/3% de drop daquele item. Cada nível = 1 ponto; marcos globais (ex.: 1400 pts = +8% XP, +5% loot, +2% captura; último 2700 = +12%/+8%/+3%).
   Metas de Pokémon por raridade (COMMON 100/500/2000, UNCOMMON 50/250/1000, RARE 30/150/500, EPIC 20/80/250, LEGENDARY e MYTHIC 10/30/100).
+
+## Acertos no frame `field` (`hits[]`)
+
+Levantado no bundle em 11/12/2026 (v3.84.0 grava o resumo no log `golpes`; chaves reais em `golpes-campos`). Cada frame `field`
+traz `hits[]` com os acertos desde o frame anterior: `{ slot, move, type, amount, eff, crit, blocked, src, fx, fx2, fx2DelayMs, fxHit,
+fxHit2, fxHitDelayMs, dmgDelayMs, fxAt{ col, row }, shakeMs, shakeDelayMs }`. `slot >= 0` = acerto no selvagem `mobs[slot]` (o mob
+traz `hp`, `maxHp`, `dead`, `speciesId`, `name`); `slot -1` = acerto no nosso Pokémon (`src` = invocação que bateu). Golpe de TM
+(área) vem com `fx` e `dmgDelayMs` e gera um acerto por selvagem no mesmo frame. A tela usa `move`/`amount`/`eff`/`crit` nos números
+que sobem na tela.

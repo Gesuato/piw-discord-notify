@@ -701,6 +701,15 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   antes do fim da última corrida — `dgLeaderNeedAt` — ou tem > 5 min). No ciclo, líder ≥ alvo = `dgFinish` (log `dungeon-nivel`); fora, não começa
   (espera "já está no lv"); trocar o líder por um mais baixo libera. Lista nunca lida/jogo mudo = segue. `dungeon-fim` traz `xp` (`last.xp { trainer, poke }`,
   CONFIRMADO em 10/12/2026: ~23 M de XP por corrida Bronze em Orre para o líder Rhydon lv 718; parou no alvo 719 e voltou para a hunt). Caso 15 do teste (harness: `init.team`/`state.team`, `init.pokesReply`).
+- Golpes usados na hunt (v3.84.0, farejador sem config; módulo `// ---- Golpes usados na hunt` antes do Codex, fora dos recortes;
+  pedido do usuário em 11/12/2026: "o Rhyperior usa o Rock Wrecker só a cada 50 s? valide pela conta 2" — o `creatures.json`
+  diz 150 / 50 s, mas já errou na regra dos TMs: a Pokepedia só libera TM para o último estágio e o jogo deixou o Rhydon usar o
+  Crumbling Rain). O frame `field` traz `hits[]` (bundle de 11/12/2026: `{ slot, move, type, amount, eff, crit, blocked, src, fx,
+  dmgDelayMs, ... }`, slot >= 0 = selvagem de `mobs[]` com `hp`/`maxHp`, slot -1 = acerto no nosso Pokémon; formato ainda NÃO visto
+  no log — `golpes-campos`). `movesOnField` conta por golpe usos (frames com o golpe; área = 1 uso, vários acertos), acertos, dano,
+  % da vida máxima por acerto e o intervalo real entre usos; log `golpes { hunt, lider, minutos, golpes[{ golpe, usos, acertos,
+  intervaloMedioS, intervaloMinS, vidaPorAcertoPct, parteDoDanoPct }], recebidos }` a cada 5 min ou na troca de hunt/líder.
+  Teste: `node test/moves.test.js`.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10
   Johto), tudo por REST — `GET /api/game/gyms` (`details[].owned/cooldownMs/bonus.state/npcTeam`, `badges/total`, `badgePerk` = +1% XP

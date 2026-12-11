@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.83.0
+// @version      3.84.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.83.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.84.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8299,7 +8299,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     // o que importa para diagnóstico (import, viagem, clã...). Agora cada tipo barulhento tem cota própria e o resto dura horas.
     const LOG_KEY = 'pgDiscordNotifyLog';
     const LOG_MAX = 200;
-    const LOG_NOISY = { 'breeding-caca-bola': 10, 'socket-fechado': 10, 'humano-desafio': 10, 'catch-result': 25, decisao: 25, 'webhook-ok': 25, balls: 10, 'poke-xp': 5, 'captura-conta': 10, 'poke-delta': 15, 'pokes-frame': 10, 'pokes-get': 10, guild: 10, 'guild-get': 10, 'auto-boss': 15, ginasio: 10, 'ginasio-global': 10, 'invasao-wave': 10, 'invasao-energia-pedida': 5, 'invasao-espera': 10, 'invasao-janela': 5, mercado: 12, 'mercado-erro': 10 };
+    const LOG_NOISY = { golpes: 12, 'golpes-campos': 2, 'breeding-caca-bola': 10, 'socket-fechado': 10, 'humano-desafio': 10, 'catch-result': 25, decisao: 25, 'webhook-ok': 25, balls: 10, 'poke-xp': 5, 'captura-conta': 10, 'poke-delta': 15, 'pokes-frame': 10, 'pokes-get': 10, guild: 10, 'guild-get': 10, 'auto-boss': 15, ginasio: 10, 'ginasio-global': 10, 'invasao-wave': 10, 'invasao-energia-pedida': 5, 'invasao-espera': 10, 'invasao-janela': 5, mercado: 12, 'mercado-erro': 10 };
 
     function logEvent(kind, data) {
         if (cfg.debug) console.log(TAG, kind, data);
@@ -8533,6 +8533,91 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             const r = await familyDeposit(info.pokeId, info.name);
             info.family = r.ok;
             info.familyMotivo = r.motivo || null;
+        }
+    }
+
+    // ---- Golpes usados na hunt (v3.84.0, farejador) ------------------------
+    // Pedido do usuário em 11/12/2026: "você tem certeza que o Rhyperior usa o Rock Wrecker só a cada 50 s? valide pela
+    // conta 2". O creatures.json diz Rock Wrecker 150 / 50 s, mas o arquivo já errou na regra dos TMs. Fonte real: o frame
+    // `field` traz `hits[]` (bundle de 11/12/2026: { slot, move, type, amount, eff, crit, blocked, src, fx, fx2, fxHit,
+    // dmgDelayMs, fxAt, ... }; slot >= 0 = acerto num selvagem de `mobs[]` (que traz hp/maxHp), slot -1 = acerto no nosso
+    // Pokémon). Por golpe nosso: usos (frames em que ele aparece; golpe de área acerta vários selvagens no mesmo frame),
+    // acertos, dano, % da vida máxima do selvagem por acerto e o intervalo REAL entre usos. Resumo no log `golpes` a cada
+    // 5 min (ou ao trocar de hunt/líder); `golpes-campos` 1x com as chaves de um acerto. Só lê, nunca envia nada.
+    const MOVES_LOG_MS = 5 * 60 * 1000;
+    let movesWin = null;
+    let movesFieldsLogged = false;
+
+    function movesLeaderLabel() {
+        try { const l = teamLeader(); return l ? `${l.name} lv${l.level}` : null; } catch { return null; }
+    }
+
+    function movesFlush(motivo) {
+        const w = movesWin;
+        movesWin = null;
+        if (!w || !w.frames) return;
+        const r1 = (x) => Math.round(x * 10) / 10;
+        const golpes = Object.entries(w.moves).map(([nome, g]) => {
+            const gaps = g.gaps.slice().sort((a, b) => a - b);
+            return {
+                golpe: nome, tipo: g.type, usos: g.usos, acertos: g.acertos,
+                acertosPorUso: g.usos ? r1(g.acertos / g.usos) : 0,
+                dano: g.dano, danoPorAcerto: g.acertos ? Math.round(g.dano / g.acertos) : 0,
+                vidaPorAcertoPct: g.pctN ? r1(g.pctSum / g.pctN) : null,
+                criticos: g.crit,
+                intervaloMedioS: g.gapN ? r1(g.gapSum / g.gapN / 1000) : null,
+                intervaloMedianaS: gaps.length ? r1(gaps[Math.floor(gaps.length / 2)] / 1000) : null,
+                intervaloMinS: gaps.length ? r1(gaps[0] / 1000) : null,
+            };
+        }).sort((a, b) => b.dano - a.dano);
+        const danoTotal = golpes.reduce((t, g) => t + g.dano, 0) || 1;
+        for (const g of golpes) g.parteDoDanoPct = r1(g.dano * 100 / danoTotal);
+        logEvent('golpes', {
+            motivo, hunt: w.hunt, lider: w.leader, minutos: r1((w.last - w.since) / 60000), frames: w.frames,
+            recebidos: { acertos: w.taken, dano: w.takenDmg }, golpes,
+        });
+    }
+
+    function movesOnField(m) {
+        const hits = Array.isArray(m && m.hits) ? m.hits : null;
+        if (!hits || !hits.length) return;
+        if (!movesFieldsLogged) {
+            movesFieldsLogged = true;
+            logEvent('golpes-campos', { chaves: Object.keys(hits[0] || {}), exemplo: hits.slice(0, 3), chavesMob: Object.keys((m.mobs && m.mobs[0]) || {}) });
+        }
+        const now = Date.now();
+        const hunt = huntSlug || null;
+        const leader = movesLeaderLabel();
+        if (movesWin && (movesWin.hunt !== hunt || movesWin.leader !== leader)) movesFlush('troca de hunt ou líder');
+        if (movesWin && now - movesWin.since >= MOVES_LOG_MS) movesFlush('periodo');
+        if (!movesWin) movesWin = { since: now, last: now, hunt, leader, frames: 0, taken: 0, takenDmg: 0, moves: {} };
+        const w = movesWin;
+        w.frames++;
+        w.last = now;
+        const mobs = Array.isArray(m.mobs) ? m.mobs : [];
+        const usedNow = new Set();
+        for (const h of hits) {
+            if (!h || typeof h !== 'object') continue;
+            const amount = Number(h.amount) || 0;
+            if (!(Number(h.slot) >= 0)) { w.taken++; w.takenDmg += amount; continue; }
+            const nome = String(h.move || '(sem nome)');
+            const g = w.moves[nome] || (w.moves[nome] = { type: h.type || null, usos: 0, acertos: 0, dano: 0, crit: 0, pctSum: 0, pctN: 0, last: 0, gapSum: 0, gapN: 0, gaps: [] });
+            g.acertos++;
+            g.dano += amount;
+            if (h.crit) g.crit++;
+            const mob = mobs.find(x => x && x.slot === h.slot);
+            const max = Number(mob && mob.maxHp) || 0;
+            if (max > 0 && amount > 0) { g.pctSum += Math.min(100, amount * 100 / max); g.pctN++; }
+            if (!usedNow.has(nome)) {
+                usedNow.add(nome);
+                g.usos++;
+                if (g.last) {
+                    const gap = now - g.last;
+                    g.gapSum += gap; g.gapN++;
+                    if (g.gaps.length < 300) g.gaps.push(gap);
+                }
+                g.last = now;
+            }
         }
     }
 
@@ -12574,6 +12659,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             lastFieldAt = Date.now();
             if (message.type === 'field') healOnField(message);
             if (message.type === 'field') invOnField(message);   // v3.50.0: wave da Invasão Rocket
+            if (message.type === 'field') movesOnField(message);   // v3.84.0: golpes usados (log `golpes`)
             if (message.type === 'field-init' && message.slug && !huntSlug) setHunt(message.slug); // script carregou depois do enter-hunt
             raidOnField(message);   // v3.64.0: HUD do Darkrai e da estadia na Raid
             idleOnAlive();
