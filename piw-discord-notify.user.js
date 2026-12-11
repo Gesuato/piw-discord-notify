@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.85.0
+// @version      3.85.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.85.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.85.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -684,7 +684,13 @@
             .sort((a, b) => a.slot - b.slot);
         team = novo;
         const sig = novo.map(p => `${p.id}:${p.level}:${p.leader ? 1 : 0}`).join('|');
-        if (sig !== teamSig) { teamSig = sig; logEvent('time', { time: novo.map(p => ({ name: p.name, level: p.level, slot: p.slot, leader: p.leader })) }); }
+        if (sig !== teamSig) {
+            teamSig = sig;
+            // v3.85.1 (simulador de farm): qualidade, IV e stats reais do time; `campos` = chaves do líder (golpes/TM, se o frame trouxer).
+            const raw = new Map(list.filter(p => p && p.team).map(p => [String(p.id ?? ''), p]));
+            const lead = list.find(p => p && p.team && p.leader) || null;
+            logEvent('time', { time: novo.map(p => { const r = raw.get(p.id) || {}; return { name: p.name, level: p.level, slot: p.slot, leader: p.leader, quality: r.quality ?? null, ivTotal: r.ivTotal ?? null, stats: r.stats ?? null }; }), campos: lead ? Object.keys(lead) : null });
+        }
         if (onTeamChange) { try { onTeamChange(); } catch { /* painel fechado */ } }
         const liderId = teamLeader()?.id || null;
         if (lastLeaderId && liderId !== lastLeaderId) levelAlerted.delete(lastLeaderId); // deixou de ser líder: rearma
