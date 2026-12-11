@@ -68,6 +68,31 @@ números diretamente.
 - **CONFIRMADO (script):** as rotas do script só vão a hunts até o nível do time. Se o jogo bloqueia a entrada
   acima disso ainda não foi testado.
 
+## Recarga dos golpes (cooldown) — importante
+
+O usuário marcou este ponto como muito importante (11/12/2026): o catálogo traz `cooldownMs` por golpe e ele muda
+a escolha de Pokémon se valer. O que se sabe:
+
+- **Catálogo** (`creatures.json`, `attacks[].cooldownMs`): Rock Wrecker 50 s, Crunch 22 s, Dark Pulse 22 s, Stone Edge
+  20 s, Earthquake 40 s, Hyper Beam/Giga Impact 50 s, Crumbling Rain (TM) 10 s. O simulador guarda esses valores (`mv[4]`).
+- **CONFIRMADO na hunt (log `golpes`, contas 1 e 2):** a recarga do catálogo NÃO limita o golpe. Prova pelo balanço de
+  dano (o dano somado bate com abates × vida, então os usos não estão contados em dobro):
+
+  | Hunt | Golpe (recarga do catálogo) | Usos medidos | Máx. possível com a recarga | Dano medido | Abates × vida |
+  |---|---|---|---|---|---|
+  | fletchinder | Rock Wrecker (50 s) | 66 em 4,8 min | 6 | ~8,4 mi | ~6,8 mi |
+  | gothitelle | Crunch (22 s) | 173 em 5 min | 14 | ~4,2 mi | ~3,9 mi |
+
+  Intervalo mediano ~1,6 s para os dois golpes (mínimo 0,3–0,8 s), apesar das recargas de 50 s e 22 s: o ritmo é
+  fixo e o líder repete o golpe de maior dano. O `intervaloMedioS` maior (3–6 s) vem das pausas sem selvagem perto.
+- **NÃO MEDIDO:** se a recarga vale fora da hunt comum — Boss/Auto Boss, Ginásio (resolvido no servidor), Raid,
+  Dungeon, Invasão, PvP. Antes de usar recarga para escolher Pokémon para esses modos, medir (o log `golpes` lê o
+  frame `field`, então serve para Raid/Invasão/arena do boss; Ginásio e Dungeon não passam pelo `field`).
+- **NÃO MEDIDO:** se o ritmo de ~1,6 s muda com Velocidade, nível ou item. Medir com líderes de Velocidade diferente
+  na mesma hunt (`intervaloMedianaS`).
+- Consequência para o time (enquanto o acima valer): na hunt, um golpe forte de recarga longa (Rock Wrecker 150) vale
+  como se não tivesse recarga; compare golpes pelo dano, não pelo dano ÷ recarga.
+
 ## Como escolher hunt (regra prática)
 
 1. XP/h ≈ abates/min × XP por abate. Os dois pesam igual.
@@ -96,7 +121,8 @@ números diretamente.
 1. Achar que o "XP por abate" da Pokepedia era o real (falta o `johtoXpMul` e o bônus da conta).
 2. Calcular a vida do selvagem pela fórmula de stat (ficou ~20× menor) e concluir "mata em 1 golpe".
 3. Usar o `range[4]` do mapa como número de selvagens.
-4. Contar a recarga do catálogo (o líder repete o golpe a cada ~1,6 s).
+4. Contar a recarga do catálogo na hunt (o líder repete o golpe a cada ~1,6 s; ver "Recarga dos golpes"). O erro
+   oposto também é erro: estender isso a Boss/Ginásio/Raid/Dungeon sem medir.
 5. Supor que o líder tem os TMs elementais do catálogo (só usa os que tem; estas contas só têm o AoE).
 6. Avaliar a hunt só pelo XP por abate (Gothitelle) ou só pelo tipo, sem a velocidade de matar.
 7. Comparar o XP/h do log com o do hunt analyser do jogo sem saber o que o analyser soma.
