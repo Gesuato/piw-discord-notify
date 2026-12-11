@@ -27,6 +27,35 @@ O "hunt analyser" do jogo mostrou ~144 mi/h na Gothita (conta1, 3 h) contra 84�
 sabemos se ele soma treinador + Pokémon ou se pega bônus que o `field-kill` não traz. Não comparar os dois
 números diretamente.
 
+## Teste de hunts (v3.86.0), 11/12/2026 19:26–21:19Z, 20 min medidos por hunt
+
+Medido pelo próprio script (log `teste-hunts`, fase `hunt-fim`); XP/h = treinador; dano = soma dos acertos no líder (repostos
+por poção). Tyranitar lv1325 (Q 2,5, IV 183, HP 5.193); Rhyperior lv1113 (Q 2,517, IV 187, HP 4.793).
+
+| Conta / líder | Hunt | Golpe do jogo | Abates/min | XP/h treinador | Dano recebido/min |
+|---|---|---|---|---|---|
+| conta1 Tyranitar | **Gothita** | Crunch | 17,6 | **147,7 mi** | **1.118** |
+| conta1 | Hatenna | Crunch | 17,1 | 143,5 mi | 13.158 |
+| conta1 | Archen | Stone Edge | 16,3 | 122,6 mi | 15.800 |
+| conta1 | Fletchinder | Stone Edge | 23,7 | 119,3 mi | 3.100 |
+| conta1 | Gothitelle | Crunch | 10,2 | 113,7 mi | 3.405 |
+| conta2 Rhyperior | Hatenna | **Megahorn (Bug)** | 15,8 | 135,5 mi | 19.572 |
+| conta2 | **Minun** | Earthquake (Ground) | 15,2 | 128,3 mi | **3.718** |
+| conta2 | Archen | Rock Wrecker | 16,5 | 127,1 mi | 9.255 |
+| conta2 | Vanillite | Rock Wrecker | 20,8 | 124,9 mi | 26.388 |
+| conta2 | Fletchinder | Rock Wrecker | 22,7 | 116,6 mi | 6.174 |
+
+Leituras:
+- **O jogo escolhe o golpe POR HUNT** (o melhor contra a espécie, de qualquer tipo): o Rhyperior usou Megahorn na Hatenna e
+  Rock Wrecker no resto. A estimativa deve olhar todos os golpes de dano, não só o STAB.
+- **Dano recebido varia 20×** entre hunts de XP parecido (Hatenna 19,6k × Minun 3,7k no Rhyperior; Hatenna 13k × Gothita 1,1k no
+  Tyranitar). Regra do usuário ("só precisa não tomar muito dano"): menos dano entre as que ficam até 10% abaixo do maior XP/h.
+  Por ela: conta1 = **Gothita**; conta2 = **Minun** (−5% de XP, 5× menos dano).
+- A Gothitelle (183k XP/abate) perde: 10 abates/min contra 17 da Gothita. XP base alto com vida alta não compensa.
+- **A CONFIRMAR:** a Gothita fez 17,6 abates/min aqui e 10,3 na medição curta (2 min) de antes; as medições curtas enganam.
+- A nota de escolha (`htScore`) ordenou mal: a Gothitelle nem entrava no top 8 do Tyranitar, e a Minun era a 5ª do Rhyperior.
+  Serve só para escolher o que testar.
+
 ## XP
 
 - **CONFIRMADO (Pokepedia → XP & Níveis):** XP total para o nível L = `round(50/3 × (L³ − 6L² + 17L − 12))`,
