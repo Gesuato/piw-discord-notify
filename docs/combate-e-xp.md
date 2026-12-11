@@ -15,10 +15,12 @@ que a Gothitelle renderia 33% a mais que a Gothita para o Tyranitar da conta1. O
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | conta2 Rhyperior 1112 | fletchinder (Fire/Flying) | 10 | 20,3–22,8 | 85.758 | 105–117 mi | 101–114 mi | Rock Wrecker ×5,5 | 3,7–3,9 | 49% (2 golpes) | ~70 mil | ~3.300/min |
 | conta1 Tyranitar 1324 | gothita (Psychic) | 2 | 10,3 | 139.828 | 86 mi | 84 mi | Crunch ×2,5 | 3,5 | 27% (4 golpes) | ~51 mil | ~520/min |
-| conta1 Tyranitar 1324 | gothitelle (Psychic) | 10 | 8,6–9,0 | 162–186 mil | 88–96 mi | 85–93 mi | Crunch ×2,5 | 3,0–3,2 | 8,9% (11 golpes) | ~87 mil | ~3.800/min |
+| conta1 Tyranitar 1324 | gothitelle (Psychic) | 20 | 8,6–9,2 | 185.673 (o 1º bloco deu 162 mil) | 96–103 mi (estável ~101 mi) | 93–100 mi | Crunch ×2,5 | 3,0–3,2 | 9% (11 golpes) | ~87 mil | ~3.700/min, sem queda |
 
-Leitura: a Gothitelle dá mais XP por abate, mas mata ~11× por selvagem e o líder leva ~7× mais dano; no
-fim empata (ou ganha pouco) com a Gothita. A Fletchinder é a melhor das duas contas porque o Rhyperior mata
+Leitura (20 min de Gothitelle, 11/12/2026 18:30–18:50Z): a Gothitelle ficou em ~101 mi/h de treinador contra ~86 mi/h
+da Gothita (amostra da Gothita de só 2 min) — uns +15%, e não os +33% que o simulador previa: ela dá +33% de XP por
+abate (185.673 / 83.151 = 2,23, o mesmo bônus da conta que na Gothita), mas mata ~11 golpes por selvagem em vez de ~4
+e faz menos abates/min (9 contra 10,3). O líder leva ~7× mais dano e aguentou os 20 min sem cura. A Fletchinder é a melhor das duas contas porque o Rhyperior mata
 em 2 golpes com ×5,5. **Velocidade de matar pesa tanto quanto XP por abate.**
 
 O "hunt analyser" do jogo mostrou ~144 mi/h na Gothita (conta1, 3 h) contra 84–86 mi/h do log — ainda não
