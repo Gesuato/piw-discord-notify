@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.86.2
+// @version      3.86.3
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.86.2';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.86.3';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8684,7 +8684,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     // v3.86.2 (pedido do usuário em 11/12/2026: "só precisa não tomar muito dano"): a melhor hunt é a de MENOS dano recebido entre
     // as que fazem pelo menos (100 − tol)% do maior XP/h (tol padrão 10). Dano também em "vidas do líder por minuto" (maxHp do frame
     // `pokes`): na hunt quem cobre o dano é a poção, então é o gasto de poção.
-    function htTol(v) { const n = Number(String(v == null ? '' : v).replace(',', '.')); return Number.isFinite(n) && n >= 0 && n <= 50 ? n : 10; }
+    function htTol(v) { if (v == null || String(v).trim() === '') return 10; const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) && n >= 0 && n <= 50 ? n : 10; }
     function htLeaderHp() { const l = teamLeader(); return Number(l && (l.maxHp || (l.stats && l.stats.hp))) || 0; }
     async function htStart(texto, minutos, teto, tol) {
         if (ht) return { ok: false, motivo: 'já há um teste rodando' };
