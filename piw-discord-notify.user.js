@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.86.3
+// @version      3.86.4
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.86.3';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.86.4';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8746,6 +8746,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         for (const h of m.hits) if (h && !(Number(h.slot) >= 0)) { ht.cur.hits++; ht.cur.dmg += Number(h.amount) || 0; }
     }
     function htSummary(c, motivo) {
+        if (ht && !ht.leaderHp) ht.leaderHp = htLeaderHp();   // v3.86.4: na hunt a lista do time pode chegar só depois do início
         const min = c.ms / 60000;
         const h = min > 0 ? 60 / min : 0;
         return { hunt: c.slug, minutos: Math.round(min * 10) / 10, abates: c.kills, abatesPorMin: min > 0 ? Math.round(c.kills / min * 10) / 10 : 0,
@@ -15371,7 +15372,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         for (const id of ['#pg-dn-ht-list', '#pg-dn-ht-min', '#pg-dn-ht-cap', '#pg-dn-ht-tol']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } }, true);   // Enter não salva o painel
         onHtChange = () => { if (!panel.hidden) renderHt(); };
         renderHt();
-        setInterval(() => { if (!panel.hidden && htActive()) renderHt(); }, 15000);
+        setInterval(() => { if (!panel.hidden) renderHt(); }, 15000);
 
         // ---- Esperar na cidade (v3.44.0) ----
         function renderHold() {
@@ -15631,6 +15632,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             if (open) {
                 showTab(cfg.webhookUrl ? (loadUi().tab || 'avisos') : 'avisos');
                 renderLive();
+                if (onHtChange) onHtChange();   // v3.86.4: o status do teste ficava parado no que era quando o painel foi montado
                 if (!cfg.webhookUrl) $('#pg-dn-hook').focus();
             }
             renderState();
