@@ -1,0 +1,117 @@
+# Combate, XP e escolha de hunt — o que é fato e o que é chute
+
+Referência para escolher hunt e montar time. Separado em **CONFIRMADO** (visto no log do jogo ou escrito
+pelo próprio jogo) e **HIPÓTESE** (modelo nosso, ainda sem prova). Antes de recomendar hunt ou Pokémon,
+leia isto e prefira medir a calcular.
+
+Histórico: em 11/12/2026 o simulador (`tools/simulador-farm.html`, v3.85.0) recomendou trocas com base em
+fórmulas e errou feio — disse que o Rhyperior da conta2 estava numa das piores hunts de Johto (Fletchinder) e
+que a Gothitelle renderia 33% a mais que a Gothita para o Tyranitar da conta1. O log real mostrou o contrário
+(tabela abaixo). Os erros e as causas estão em "Erros que já cometemos".
+
+## Medições reais (log `golpes`, v3.85.0, 11/12/2026)
+
+| Conta / líder | Hunt | Min | Abates/min | XP/abate (treinador) | XP/h treinador | XP/h líder | Golpe usado | Acertos/uso | % da vida/acerto | Vida do selvagem | Dano recebido |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| conta2 Rhyperior 1112 | fletchinder (Fire/Flying) | 10 | 20,3–22,8 | 85.758 | 105–117 mi | 101–114 mi | Rock Wrecker ×5,5 | 3,7–3,9 | 49% (2 golpes) | ~70 mil | ~3.300/min |
+| conta1 Tyranitar 1324 | gothita (Psychic) | 2 | 10,3 | 139.828 | 86 mi | 84 mi | Crunch ×2,5 | 3,5 | 27% (4 golpes) | ~51 mil | ~520/min |
+| conta1 Tyranitar 1324 | gothitelle (Psychic) | 10 | 8,6–9,0 | 162–186 mil | 88–96 mi | 85–93 mi | Crunch ×2,5 | 3,0–3,2 | 8,9% (11 golpes) | ~87 mil | ~3.800/min |
+
+Leitura: a Gothitelle dá mais XP por abate, mas mata ~11× por selvagem e o líder leva ~7× mais dano; no
+fim empata (ou ganha pouco) com a Gothita. A Fletchinder é a melhor das duas contas porque o Rhyperior mata
+em 2 golpes com ×5,5. **Velocidade de matar pesa tanto quanto XP por abate.**
+
+O "hunt analyser" do jogo mostrou ~144 mi/h na Gothita (conta1, 3 h) contra 84–86 mi/h do log — ainda não
+sabemos se ele soma treinador + Pokémon ou se pega bônus que o `field-kill` não traz. Não comparar os dois
+números diretamente.
+
+## XP
+
+- **CONFIRMADO (Pokepedia → XP & Níveis):** XP total para o nível L = `round(50/3 × (L³ − 6L² + 17L − 12))`,
+  sem teto. Lv 1111→1112 = 61,5 mi; 1323→1324 = 87,3 mi.
+- **CONFIRMADO (Pokepedia):** cada abate dá XP FIXO por espécie, para o treinador E para o Pokémon ativo (dois
+  níveis independentes). O nível do líder NÃO muda o XP do abate. Bônus (VIP, XP Boost, Streak +0,1%/ponto,
+  slot, Codex) somam por cima. XP Boost do treinador e "Pokémon XP Boost" são boosts SEPARADOS.
+- **CONFIRMADO (catálogo `creatures.json`):** espécies de Johto/Orre têm `johtoXpMul`/`orreXpMul`. XP base do
+  abate = `experience × mul`. O "XP por abate" que a Pokepedia mostra é só o `experience` cru (Gothita 548),
+  que em Johto vira 548 × 114,27 ≈ 62.620.
+- **CONFIRMADO (log):** o XP real por abate é ~2,2–2,3× o base nas contas 1 e 2 (bônus da conta): Gothita
+  139.828 / 62.620 = 2,23; Fletchinder 85.758 / 37.564 = 2,28. O fator é da CONTA, vale igual em toda hunt
+  — não muda a ordem entre hunts. O XP do líder fica ~3% abaixo do do treinador.
+- XP por abate variando dentro da mesma hunt (Gothitelle 162 mil → 186 mil) = provavelmente mais de uma
+  espécie no spawn ou shiny. A Fletchinder deu sempre o mesmo valor.
+
+## Combate na hunt
+
+- **CONFIRMADO (log `golpes`):** o líder repete o MELHOR golpe a cada ~1,6 s (mediana). A recarga do catálogo
+  (`cooldownMs`: Rock Wrecker 50 s, Crunch 22 s) NÃO vale na hunt. Na prática o líder usa 1 golpe só (às vezes
+  2), o de maior dano contra aquele selvagem: Rhyperior → Rock Wrecker; Tyranitar → Crunch (e um pouco de
+  Dark Pulse). Conclusão para time: **só o melhor golpe do Pokémon contra a hunt importa**, não o moveset.
+- **CONFIRMADO (Pokepedia "Combate na Hunt" + log):** vantagem de tipo amplificada: ×2 vira ×2,5, ×4 vira ×5,5;
+  resistência divide por 1,5 (×0,5 → ×0,33); imune e neutro não mudam. O campo `eff` dos acertos veio 2,5
+  (Dark em Psychic) e 5,5 (Rock em Fire/Flying). Vale para os golpes DELES também.
+- **CONFIRMADO (log):** com o TM AoE ("AoE TM Disk", o único que Tyranitar e Rhyperior têm), cada golpe acerta
+  ~3–4 selvagens (`acertosPorUso` 3,0–3,9), não todos. Golpes de TM elemental (Crumbling Rain etc.) NÃO estão
+  nessas contas — o catálogo lista, mas o Pokémon só usa se tiver o disco.
+- **CONFIRMADO (Pokepedia):** selvagem da hunt tem vida ×5 e dano ×1,8 por golpe.
+- **CONFIRMADO (log):** vida real dos selvagens (dano/acerto ÷ % da vida): Gothita ~51 mil, Fletchinder ~70 mil,
+  Gothitelle ~87 mil. A fórmula de stat abaixo dava 2,6 mil para a Gothita — ~20× menos. **Não usar vida
+  calculada; usar a medida.**
+- **CONFIRMADO (log):** o frame `field` traz `mobs[]` do MAPA INTEIRO (~100–114 selvagens, `selvagensMax`), não
+  os da tela. O `range[4]` do `map-markers` (3 a 9) NÃO é o número de selvagens. Abates/min reais: 9–23.
+- **CONFIRMADO (Pokepedia → Power):** `stat = round((base + 2×growth) × nível/100 × Qualidade^exp)`, growth 1..32
+  por stat, IV total 0..192. Qualidade pesa mais que IV. O expoente `exp` não é publicado.
+- **HIPÓTESE:** dano pela fórmula clássica de Pokémon (nível, poder, Atk/Def, STAB 1,5). O simulador da v3.85.0
+  usava isso e deu "1 golpe mata" onde o jogo precisa de 2 a 11 — a fórmula ou a vida estão erradas. Usar o
+  `% da vida/acerto` medido no lugar.
+- **HIPÓTESE:** `johtoTier`/`orreTier` (0,667 / 0,8 / 1) do catálogo como multiplicador de stats do selvagem.
+- **CONFIRMADO (script):** as rotas do script só vão a hunts até o nível do time. Se o jogo bloqueia a entrada
+  acima disso ainda não foi testado.
+
+## Como escolher hunt (regra prática)
+
+1. XP/h ≈ abates/min × XP por abate. Os dois pesam igual.
+2. Abates/min dependem de: **golpes para matar** (vida do selvagem ÷ dano do melhor golpe, onde ×5,5 / ×2,5
+   decidem tudo) e de quantos selvagens o AoE alcança. Selvagem de vida/defesa alta derruba o ritmo mesmo
+   com XP maior (Gothitelle).
+3. Fraqueza dupla (×5,5) ao tipo do melhor golpe do líder é o que mais rende: Rhyperior × Fire/Flying, Bug/Flying,
+   Ice/Flying.
+4. Na dúvida, MEDIR: deixar 15–20 min na hunt e ler o log `golpes` (`python tools/read-panel-logs.py --panel N
+   --kinds golpes`). Comparar `xpTreinadorPorHora` e `recebidos.dano`.
+
+## Como escolher Pokémon para o time
+
+- O que importa é **o melhor golpe de dano** do Pokémon (poder × STAB × efetividade amplificada) contra as hunts
+  boas da região, e a vida/defesa para aguentar o dano recebido (×1,8). Golpes de recarga longa contam igual,
+  porque a recarga não vale na hunt.
+- Procurar Pokémon cujo melhor golpe pegue ×5,5 (fraqueza dupla) em hunts de XP alto. Cobertura de tipos
+  importa menos que um golpe muito forte contra o alvo certo.
+- Qualidade > IV (Pokepedia). Uma espécie com golpe mais forte e Atk/SpAtk base alto ganha de uma com IV melhor.
+- TM AoE multiplica os abates (3–4 selvagens por golpe). TM elemental só vale se o Pokémon tiver o disco.
+- Golpe físico usa Atk do líder contra Def do selvagem; especial usa SpAtk contra SpDef (fórmula padrão,
+  HIPÓTESE de pesos).
+
+## Erros que já cometemos (não repetir)
+
+1. Achar que o "XP por abate" da Pokepedia era o real (falta o `johtoXpMul` e o bônus da conta).
+2. Calcular a vida do selvagem pela fórmula de stat (ficou ~20× menor) e concluir "mata em 1 golpe".
+3. Usar o `range[4]` do mapa como número de selvagens.
+4. Contar a recarga do catálogo (o líder repete o golpe a cada ~1,6 s).
+5. Supor que o líder tem os TMs elementais do catálogo (só usa os que tem; estas contas só têm o AoE).
+6. Avaliar a hunt só pelo XP por abate (Gothitelle) ou só pelo tipo, sem a velocidade de matar.
+7. Comparar o XP/h do log com o do hunt analyser do jogo sem saber o que o analyser soma.
+8. Calcular o "risco" pela vida do líder pela fórmula — dava "morre" em hunts onde a conta farma em paz. Usar
+   `recebidos.dano` do log, comparado entre hunts.
+
+## Onde os dados ficam
+
+- Log `golpes` (v3.85.0): a cada 5 min por hunt — `abatesPorMin`, `xpPorAbate`, `xpTreinadorPorHora`,
+  `xpLiderPorHora`, `selvagensMax`, `recebidos { acertos, dano }`, e por golpe `acertosPorUso`, `danoPorAcerto`,
+  `vidaPorAcertoPct`, `intervaloMedianaS`.
+- Log `time` (v3.85.1): `quality`, `ivTotal` e `stats` reais de cada Pokémon do time, e `campos` (chaves do
+  líder no frame `pokes`).
+- Simulador: `tools/simulador-farm.html` (gerado por `python tools/build-simulador.py`). Até ser refeito com os
+  números medidos, use só a coluna "Medido" e o "Calibrar"; o ranking calculado tem os erros 2–4 acima.
+- Fontes do jogo: Pokepedia (`/pokepedia/systems/combat`, `/xp`, `/power`, `/quality`) — os textos estão no chunk
+  de i18n do Next.js (ver `docs/mensagens-do-jogo.md` para baixar), `GET /game/creatures.json`,
+  `GET /api/game/map-markers`.
