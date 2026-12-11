@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.85.1
+// @version      3.86.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.85.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.86.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -803,6 +803,10 @@
     function switchHunt(slug, tentativa, origem) {
         origem = origem || 'rota';
         if (typeof holdActive === 'function' && holdActive()) { holdBlocked(slug, origem); return false; }   // v3.44.0: espera na cidade pelo botão do painel: nada entra em hunt
+        if (typeof htRedirect === 'function') {   // v3.86.0: teste de hunts manda na hunt; já nela = nada a fazer (sem sair e voltar)
+            const alvo = htRedirect(slug, origem);
+            if (alvo) { if (normalize(huntSlug || '') === alvo && !huntSwitch) return true; slug = alvo; }
+        }
         if (huntSwitch?.timer) clearTimeout(huntSwitch.timer);
         if (origem !== 'recarga' && origem !== 'viagem' && origem !== 'cura' && origem !== 'cidade' && origem !== 'invasao' && origem !== 'invasao-volta' && origem !== 'raid-volta') sendGame({ type: 'leave-hunt' }); // recarga/viagem/cura/cidade: a conta já está na cidade
         huntSwitch = { slug, at: 0, tries: tentativa, timer: null, origem };
@@ -8542,6 +8546,246 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         }
     }
 
+    // ---- Teste de hunts (v3.86.0) -------------------------------------
+    // Pedido do usuário em 11/12/2026 ("você é capaz de mudar sozinho e analisar? 20 minutos por hunt, autônomo"): a conta
+    // passa N minutos em cada hunt candidata, mede o XP REAL (field-kill/poke-xp), os abates e o dano recebido, e no fim
+    // volta para a de maior XP/h do treinador e manda a tabela no canal de Alertas. Candidatas: a lista do painel (nomes ou
+    // slugs) ou, vazia, a hunt atual + as 4 melhores da MESMA região pela regra do docs/combate-e-xp.md (XP base do abate =
+    // experience × johtoXpMul/orreXpMul, × velocidade de matar estimada pelo melhor golpe do líder com a vantagem de tipo
+    // amplificada; só até o nível do time). A medida manda; a estimativa só escolhe quem testar.
+    // Enquanto o teste roda: `switchHunt` de qualquer outra origem é redirecionado para a hunt do teste (rotas, volta da
+    // viagem/cura/parada), exceto Invasão/Raid/arena de boss; o relógio pausa em viagem, cura, Boss, Invasão/Raid/Dungeon,
+    // espera na cidade, captcha, troca de hunt ou líder diferente. 1º minuto em cada hunt não conta (chegada). Líder caiu
+    // (cura) = hunt marcada "caiu" e o teste segue. Estado em localStorage (sobrevive à recarga; fora do cfg).
+    const HT_KEY = 'pgDiscordNotifyHuntTest';
+    const HT_LAST_KEY = 'pgDiscordNotifyHuntTestLast';
+    const HT_TICK_MS = 5000;
+    const HT_WARMUP_MS = 60 * 1000;
+    const HT_SWITCH_GAP_MS = 45 * 1000;
+    const HT_MAX_TRIES = 4;
+    const HT_AUTO_COUNT = 4;          // além da hunt atual
+    const HT_RATE_SAFETY = 3;         // relógio de parede > 3× o tempo pedido: encerra a hunt com o que tem
+    let ht = null;                    // { list[], idx, min, startedAt, from, leader, results{ slug: r }, cur{...} }
+    let htCat = null;                 // { hunts[], creatures[] } (map-markers + creatures.json)
+    let onHtChange = null;
+
+    function htNotify() { if (onHtChange) { try { onHtChange(); } catch { /* painel fechado */ } } }
+    function htActive() { return Boolean(ht); }
+    function htTarget() { return ht ? ht.list[ht.idx] || null : null; }
+    function htSave() { try { if (ht) localStorage.setItem(HT_KEY, JSON.stringify(ht)); else localStorage.removeItem(HT_KEY); } catch { /* sem espaço */ } }
+    function htLast() { try { return JSON.parse(localStorage.getItem(HT_LAST_KEY) || 'null'); } catch { return null; } }
+    function htSpecial(slug) {
+        const s = normalize(slug || '');
+        return !s || CITY_SLUGS.includes(s) || s === 'pesca' || /_boss$/.test(s) || /^(rocket|raid|dungeon)_/.test(s);
+    }
+    function htLeaderLabel() { const l = teamLeader(); return l ? `${l.name} lv${l.level}` : null; }
+    function htLeaderName() { const l = teamLeader(); return l ? normalize(l.name) : null; }
+
+    function htLoad() {
+        let rec = null;
+        try { rec = JSON.parse(localStorage.getItem(HT_KEY) || 'null'); } catch { rec = null; }
+        if (!rec || !Array.isArray(rec.list) || !rec.list.length || !(Number(rec.min) > 0)) return;
+        ht = rec;
+        if (ht.cur) { ht.cur.enteredAt = 0; ht.cur.lastTick = 0; }
+        logEvent('teste-hunts', { fase: 'lembrado', hunt: htTarget(), indice: ht.idx + 1, de: ht.list.length });
+    }
+
+    // Redireciona a troca de hunt de outro módulo para a hunt do teste (chamado no início de switchHunt).
+    function htRedirect(slug, origem) {
+        if (!ht || origem === 'teste' || origem === 'invasao' || htSpecial(slug)) return null;
+        const alvo = htTarget();
+        if (!alvo || normalize(slug) === alvo) return null;
+        if (Date.now() - (ht.redirLog || 0) > 5 * 60 * 1000) { ht.redirLog = Date.now(); logEvent('teste-hunts', { fase: 'redirecionou', de: normalize(slug), para: alvo, origem }); }
+        return alvo;
+    }
+
+    async function htCatalog() {
+        if (htCat) return htCat;
+        const getJson = (url) => fetch(url).then(r => r.ok ? r.json() : Promise.reject(new Error(`${url}: HTTP ${r.status}`)));
+        const [mm, cr] = await Promise.all([getJson(MAP_MARKERS_URL), getJson(CREATURES_URL)]);
+        htCat = { hunts: (mm && mm.hunts) || [], creatures: (cr && cr.creatures) || [] };
+        return htCat;
+    }
+    function htEff(type, defTypes) {
+        let m = 1;
+        for (const t of defTypes) { const v = (TYPE_CHART[type] || {})[t]; if (v != null) m *= v; }
+        if (m > 1) return 1 + (m - 1) * 1.5;   // vantagem amplificada do jogo (Pokepedia → Combate na Hunt)
+        if (m > 0 && m < 1) return m / 1.5;
+        return m;
+    }
+    // Estimativa só para ESCOLHER candidatas (ver docs/combate-e-xp.md): XP base × velocidade de matar relativa.
+    function htScore(h, mob, leaderC, lv) {
+        const mul = h.area === 'johto' ? Number(mob.johtoXpMul) || 1 : h.area === 'orre' ? Number(mob.orreXpMul) || 1 : 1;
+        const tier = h.area === 'johto' ? Number(mob.johtoTier) || 1 : h.area === 'orre' ? Number(mob.orreTier) || 1 : 1;
+        const xp = (Number(mob.experience) || 0) * mul;
+        const lt = [leaderC.type1, leaderC.type2].filter(Boolean).map(t => String(t).toUpperCase());
+        const mt = [mob.type1, mob.type2].filter(Boolean).map(t => String(t).toUpperCase());
+        let best = 0, bestMove = null, bestEff = 1;
+        for (const a of leaderC.attacks || []) {
+            if (!(Number(a.power) > 0) || a.tm || Number(a.learnLevel) > lv || a.category === 'STATUS') continue;
+            const t = String(a.type || '').toUpperCase();
+            const e = htEff(t, mt);
+            const def = a.category === 'SPECIAL' ? Number(mob.baseSpDef) : Number(mob.baseDef);
+            const atk = a.category === 'SPECIAL' ? Number(leaderC.baseSpAtk) : Number(leaderC.baseAtk);
+            const d = Number(a.power) * (lt.includes(t) ? 1.5 : 1) * e * (atk + 32) / ((def || 50) + 32);
+            if (d > best) { best = d; bestMove = a.name; bestEff = e; }
+        }
+        const hp = ((Number(mob.baseHp) || 50) + 32) * Number(h.level) / 100 * tier;
+        const speed = best / Math.max(1, hp);
+        return { xp, speed, score: xp * Math.sqrt(speed), golpe: bestMove, eff: bestEff };
+    }
+    async function htCandidates(texto) {
+        const cat = await htCatalog();
+        const hunts = cat.hunts.filter(h => h && h.slug && Number(h.level) > 0);
+        const bySlug = new Map(hunts.map(h => [normalize(h.slug), h]));
+        const pedidas = String(texto || '').split(/[,\n;]+/).map(s => s.trim()).filter(Boolean);
+        if (pedidas.length) {
+            const out = [];
+            for (const p of pedidas) {
+                const s = bySlug.has(normalize(p)) ? normalize(p) : huntSlugFromName(p);
+                if (bySlug.has(s) && !htSpecial(s) && !out.includes(s)) out.push(s);
+            }
+            return { list: out, motivo: out.length ? null : 'nenhuma hunt da lista existe no mapa do jogo' };
+        }
+        const leader = teamLeader();
+        if (!leader) return { list: [], motivo: 'time ainda não lido (abra o time no jogo ou espere a lista)' };
+        const lv = Math.max(...team.map(p => Number(p.level) || 0));
+        const leaderC = cat.creatures.find(c => Number(c.pokeId) === Number(leader.speciesId)) || cat.creatures.find(c => normalize(c.name) === normalize(leader.name) && !c.area);
+        if (!leaderC) return { list: [], motivo: `não achei ${leader.name} no catálogo` };
+        const cur = normalize(huntSlug || (typeof lastRealHunt === 'string' ? lastRealHunt : '') || '');
+        const area = (bySlug.get(cur) || {}).area || 'kanto';
+        const scored = [];
+        for (const h of hunts) {
+            const s = normalize(h.slug);
+            if (h.area !== area || htSpecial(s) || Number(h.level) > lv) continue;
+            const mob = cat.creatures.find(c => Number(c.looktype) === Number(h.looktype) && (c.area || '') === (h.area === 'kanto' || h.area === 'outland' ? '' : h.area))
+                || cat.creatures.find(c => Number(c.looktype) === Number(h.looktype));
+            if (!mob) continue;
+            scored.push(Object.assign({ slug: s }, htScore(h, mob, leaderC, Number(leader.level) || lv)));
+        }
+        scored.sort((a, b) => b.score - a.score);
+        const list = [];
+        if (bySlug.has(cur) && !htSpecial(cur)) list.push(cur);
+        for (const x of scored) { if (list.length >= HT_AUTO_COUNT + (list.includes(cur) ? 1 : 0)) break; if (!list.includes(x.slug)) list.push(x.slug); }
+        logEvent('teste-hunts', { fase: 'candidatas', area, nivelTime: lv, lider: htLeaderLabel(), escolhidas: list, estimativa: scored.slice(0, 8).map(x => ({ hunt: x.slug, xpBase: Math.round(x.xp), golpe: x.golpe, eff: x.eff, nota: Math.round(x.score) })) });
+        return { list, motivo: list.length ? null : `nenhuma hunt de ${area} até o nível ${lv}` };
+    }
+
+    async function htStart(texto, minutos) {
+        if (ht) return { ok: false, motivo: 'já há um teste rodando' };
+        const min = Math.max(5, Math.min(120, Math.round(Number(minutos) || 20)));
+        let c;
+        try { c = await htCandidates(texto); } catch (err) { return { ok: false, motivo: `catálogo do jogo: ${err?.message || err}` }; }
+        if (!c.list.length) return { ok: false, motivo: c.motivo };
+        ht = { list: c.list, idx: 0, min, startedAt: Date.now(), from: normalize(huntSlug || '') || null, leader: htLeaderName(), leaderLabel: htLeaderLabel(), results: {}, cur: null };
+        htBegin();
+        logEvent('teste-hunts', { fase: 'inicio', hunts: ht.list, minutos: min, lider: ht.leaderLabel });
+        htTick();
+        return { ok: true, list: ht.list, min };
+    }
+    function htBegin() {
+        ht.cur = { slug: htTarget(), since: Date.now(), enteredAt: 0, lastTick: 0, ms: 0, kills: 0, xp: 0, pokeXp: 0, dmg: 0, hits: 0, tries: 0, switchAt: 0, caiu: false };
+        htSave(); htNotify();
+    }
+    function htPausedReason() {
+        if (typeof holdActive === 'function' && holdActive()) return 'esperando na cidade';
+        if (typeof humanPending === 'function' && humanPending()) return 'verificação humana';
+        if (tripRunning) return 'viagem à cidade';
+        if (typeof healBusy === 'function' && healBusy()) return 'cura';
+        if (typeof bossBusy === 'function' && bossBusy()) return 'Auto Boss';
+        if (typeof invBusy === 'function' && invBusy()) return 'Invasão/Raid/Dungeon';
+        if (ht && ht.leader && htLeaderName() && htLeaderName() !== ht.leader) return 'líder diferente do início do teste';
+        return null;
+    }
+    function htTick() {
+        if (!ht || !ht.cur) return;
+        const now = Date.now(), c = ht.cur, alvo = c.slug;
+        const pausa = htPausedReason();
+        if (pausa === 'cura' && c.enteredAt && !c.caiu) { c.caiu = true; logEvent('teste-hunts', { fase: 'caiu', hunt: alvo }); htNext('o líder caiu'); return; }
+        const noAlvo = normalize(huntSlug || '') === alvo && !huntSwitch;
+        if (pausa || !noAlvo) {
+            c.lastTick = 0;
+            if (!noAlvo) c.enteredAt = 0;
+            if (!pausa && !huntSwitch && now - c.switchAt > HT_SWITCH_GAP_MS) {
+                if (c.tries >= HT_MAX_TRIES) { logEvent('teste-hunts', { fase: 'nao-entrou', hunt: alvo }); htNext('não consegui entrar'); return; }
+                c.tries++; c.switchAt = now;
+                switchHunt(alvo, 1, 'teste');
+            }
+            if (now - c.since > ht.min * 60000 * HT_RATE_SAFETY) htNext('tempo de parede esgotado');
+            htSave();
+            return;
+        }
+        if (!c.enteredAt) { c.enteredAt = now; htSave(); return; }
+        if (now - c.enteredAt < HT_WARMUP_MS) return;
+        if (c.lastTick) c.ms += Math.min(now - c.lastTick, 3 * HT_TICK_MS);
+        c.lastTick = now;
+        if (c.ms >= ht.min * 60000) { htNext(null); return; }
+        if (now - c.since > ht.min * 60000 * HT_RATE_SAFETY) { htNext('tempo de parede esgotado'); return; }
+        htSave();
+    }
+    function htMeasuring() { const c = ht && ht.cur; return Boolean(c && c.lastTick && normalize(huntSlug || '') === c.slug); }
+    function htOnKill(m) { if (!htMeasuring()) return; ht.cur.kills++; ht.cur.xp += Number(m && m.xpGained) || 0; }
+    function htOnPokeXp(m) { if (!htMeasuring()) return; ht.cur.pokeXp += Number(m && m.xpGained) || 0; }
+    function htOnField(m) {
+        if (!htMeasuring() || !Array.isArray(m && m.hits)) return;
+        for (const h of m.hits) if (h && !(Number(h.slot) >= 0)) { ht.cur.hits++; ht.cur.dmg += Number(h.amount) || 0; }
+    }
+    function htSummary(c, motivo) {
+        const min = c.ms / 60000;
+        const h = min > 0 ? 60 / min : 0;
+        return { hunt: c.slug, minutos: Math.round(min * 10) / 10, abates: c.kills, abatesPorMin: min > 0 ? Math.round(c.kills / min * 10) / 10 : 0,
+            xpPorAbate: c.kills ? Math.round(c.xp / c.kills) : 0, xpTreinadorPorHora: Math.round(c.xp * h), xpLiderPorHora: Math.round(c.pokeXp * h),
+            danoRecebidoPorMin: min > 0 ? Math.round(c.dmg / min) : 0, caiu: c.caiu, motivo: motivo || null };
+    }
+    function htNext(motivo) {
+        const c = ht.cur;
+        const r = htSummary(c, motivo);
+        ht.results[c.slug] = r;
+        logEvent('teste-hunts', Object.assign({ fase: 'hunt-fim' }, r));
+        ht.idx++;
+        if (ht.idx < ht.list.length) { htBegin(); htTick(); return; }
+        htFinish();
+    }
+    function htFinish(parado) {
+        const res = ht.list.map(s => ht.results[s]).filter(Boolean);
+        const validas = res.filter(r => !r.caiu && r.minutos >= ht.min * 0.5);
+        const best = validas.slice().sort((a, b) => b.xpTreinadorPorHora - a.xpTreinadorPorHora)[0] || null;
+        const fim = { at: Date.now(), lider: ht.leaderLabel, minutos: ht.min, resultados: res, melhor: best ? best.hunt : null, parado: Boolean(parado) };
+        try { localStorage.setItem(HT_LAST_KEY, JSON.stringify(fim)); } catch { /* sem espaço */ }
+        const volta = best ? best.hunt : ht.from;
+        ht = null; htSave();
+        logEvent('teste-hunts', { fase: 'fim', melhor: fim.melhor, volta, parado: Boolean(parado), resultados: res });
+        const fmt = (x) => x >= 1e6 ? `${(x / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi` : x >= 1e3 ? `${Math.round(x / 1e3)} mil` : String(x);
+        const who = playerName();
+        const linhas = res.slice().sort((a, b) => b.xpTreinadorPorHora - a.xpTreinadorPorHora).map(r =>
+            `${r.hunt === fim.melhor ? '🏆' : '•'} **${r.hunt}** — ${fmt(r.xpTreinadorPorHora)} XP/h · ${r.abatesPorMin} abates/min · ${fmt(r.xpPorAbate)}/abate · dano recebido ${fmt(r.danoRecebidoPorMin)}/min · ${r.minutos} min${r.caiu ? ' · ⚠ líder caiu' : ''}${r.motivo && !r.caiu ? ` · ${r.motivo}` : ''}`);
+        postWebhook('alert', {
+            content: `🧪 ${who ? `**${who}**` : 'Sua conta'}: teste de hunts ${parado ? 'interrompido' : 'concluído'}${best ? ` — melhor: **${best.hunt}** (${fmt(best.xpTreinadorPorHora)} XP/h)` : ''}`,
+            username: 'Poke Idle World',
+            embeds: [{ title: `Teste de hunts (${fim.lider || 'líder'}, ${fim.minutos} min por hunt)`, description: (linhas.join('\n') || 'Nenhuma hunt medida.') + (volta ? `\n\nVoltando para **${volta}**.` : ''), color: 0x57f287 }],
+        }, { evento: 'teste-hunts', melhor: fim.melhor });
+        if (volta && normalize(huntSlug || '') !== volta && !(typeof holdActive === 'function' && holdActive())) switchHunt(volta, 1, 'teste');
+        htNotify();
+    }
+    function htStop() {
+        if (!ht) return false;
+        if (ht.cur && ht.cur.ms > 0) ht.results[ht.cur.slug] = htSummary(ht.cur, 'interrompido');
+        htFinish(true);
+        return true;
+    }
+    function htStatus() {
+        if (ht && ht.cur) {
+            const c = ht.cur, pausa = htPausedReason();
+            const fase = pausa ? `pausado (${pausa})` : normalize(huntSlug || '') !== c.slug ? 'indo para a hunt' : !c.lastTick ? 'chegando (1º minuto não conta)' : 'medindo';
+            return `Testando ${c.slug} (${ht.idx + 1} de ${ht.list.length}) · ${Math.floor(c.ms / 60000)}/${ht.min} min · ${fase} · ${c.kills} abates`;
+        }
+        const l = htLast();
+        if (!l) return 'Nenhum teste feito nesta conta.';
+        const fmt = (x) => `${(x / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
+        return `Último teste (${new Date(l.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}, ${l.lider || ''}): ` +
+            l.resultados.slice().sort((a, b) => b.xpTreinadorPorHora - a.xpTreinadorPorHora).map(r => `${r.hunt === l.melhor ? '🏆 ' : ''}${r.hunt} ${fmt(r.xpTreinadorPorHora)}/h${r.caiu ? ' (caiu)' : ''}`).join(' · ');
+    }
+
     // ---- Golpes usados na hunt (v3.84.0, farejador) ------------------------
     // Pedido do usuário em 11/12/2026: "você tem certeza que o Rhyperior usa o Rock Wrecker só a cada 50 s? valide pela
     // conta 2". O creatures.json diz Rock Wrecker 150 / 50 s, mas o arquivo já errou na regra dos TMs. Fonte real: o frame
@@ -12698,12 +12942,12 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         if (message.type === 'guild-dirty') { guildOnDirty(); return; }
         if (message.type === 'fishing-cooldown' || message.type === 'fishing-levelup') { fishOnMessage(message); return; }
         if (message.type === 'error') { handleGameError(message); return; }
-        if (message.type === 'poke-xp') { idleOnAlive(); handlePokeXp(message); evolveOnPokeXp(message); movesOnPokeXp(message); return; }
+        if (message.type === 'poke-xp') { idleOnAlive(); handlePokeXp(message); evolveOnPokeXp(message); movesOnPokeXp(message); htOnPokeXp(message); return; }
         if (message.type === 'field' || message.type === 'field-init') {
             lastFieldAt = Date.now();
             if (message.type === 'field') healOnField(message);
             if (message.type === 'field') invOnField(message);   // v3.50.0: wave da Invasão Rocket
-            if (message.type === 'field') movesOnField(message);   // v3.84.0: golpes usados (log `golpes`)
+            if (message.type === 'field') { movesOnField(message); htOnField(message); }   // v3.84.0: golpes usados (log `golpes`); v3.86.0: teste de hunts
             if (message.type === 'field-init' && message.slug && !huntSlug) setHunt(message.slug); // script carregou depois do enter-hunt
             raidOnField(message);   // v3.64.0: HUD do Darkrai e da estadia na Raid
             idleOnAlive();
@@ -12714,7 +12958,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         if (message.type === 'auto-boss') { bossOnFrame(message); return; }   // v3.43.0: Auto Boss do jogo (estado/encerramento)
         if (message.type === 'gym-global') { gymOnGlobal(message); return; }   // v3.45.0: anúncio global do ginásio (só log)
         if (message.type === 'field-teleport-city') { healOnTeleport(); return; }   // o sintético da viagem já saiu acima
-        if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); movesOnKill(message); return; }
+        if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); movesOnKill(message); htOnKill(message); return; }
         if (message.type === 'inventory' && Array.isArray(message.items)) { clanOnInventory(message.items); supplyOnInventory(message.items); bossOnInventory(message.items); sellOnInventory(message.items); return; }
         if (message.type === 'balls' && message.counts && typeof message.counts === 'object') { handleBalls(message); return; }
         if (message.type === 'pokes' && Array.isArray(message.list)) { logEvent('pokes-frame', { total: message.list.length, time: message.list.filter(p => p && p.team).map(p => `${p.name} lv${p.level}`), hunt: huntSlug || null }); updateTeam(message.list); healOnPokes(message.list); idleOnPokes(message.list);handlePokesList(message.list); pokeSellOnPokes(message.list); catchOnPokes(message.list); evolveOnPokes(message.list); breedOnPokes(message.list); return; }
@@ -13441,6 +13685,14 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                     </div>
                 </section>
                 <section class="dn-pane" data-pane="treino" hidden>
+                    <div class="dn-section">
+                        <h3>🧪 Teste de hunts</h3>
+                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, os abates e o dano recebido, e no fim volta para a de maior XP/h e manda a tabela no canal de Alertas. Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder (até o nível do time). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
+                        <label class="dn-field"><span>Hunts (vazio = automático)</span><input id="pg-dn-ht-list" class="dn-input" type="text" placeholder="ex.: gothita, gothitelle, gothorita"></label>
+                        <div class="dn-inline">Minutos por hunt <input id="pg-dn-ht-min" class="dn-input dn-input--sm" type="number" min="5" max="120" step="1" value="20"></div>
+                        <div class="dn-status"><span>🧪</span><span id="pg-dn-ht-status"></span></div>
+                        <div class="dn-actions"><button type="button" class="dn-btn dn-btn--primary" id="pg-dn-ht">🧪 Iniciar teste</button></div>
+                    </div>
                     <div class="dn-section">
                         <h3>Nível do líder</h3>
                         <label class="dn-field"><span>Avisar no nível</span><input id="pg-dn-level" class="dn-input" type="number" min="0" step="1" placeholder="0 = desligado"><span class="dn-help" id="pg-dn-level-help"></span></label>
@@ -15080,6 +15332,27 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             setTimeout(() => doReload('manual'), 300);
         };
 
+        // ---- Teste de hunts (v3.86.0) ----
+        function renderHt() {
+            $('#pg-dn-ht-status').textContent = htStatus();
+            const b = $('#pg-dn-ht');
+            b.textContent = htActive() ? '■ Parar teste' : '🧪 Iniciar teste';
+            b.classList.toggle('dn-btn--danger', htActive());
+            b.classList.toggle('dn-btn--primary', !htActive());
+        }
+        $('#pg-dn-ht').onclick = async () => {
+            if (htActive()) { htStop(); flash('■ Teste parado: voltando para a melhor hunt medida até agora.', 'ok', 6000); renderHt(); return; }
+            flash('🧪 Escolhendo as hunts…', 'info', 4000);
+            const r = await htStart($('#pg-dn-ht-list').value, $('#pg-dn-ht-min').value);
+            if (r.ok) flash(`🧪 Teste iniciado: ${r.list.join(', ')} (${r.min} min cada).`, 'ok', 8000);
+            else flash(`🧪 Não comecei o teste: ${r.motivo}.`, 'warn');
+            renderHt();
+        };
+        for (const id of ['#pg-dn-ht-list', '#pg-dn-ht-min']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } }, true);   // Enter não salva o painel
+        onHtChange = () => { if (!panel.hidden) renderHt(); };
+        renderHt();
+        setInterval(() => { if (!panel.hidden && htActive()) renderHt(); }, 15000);
+
         // ---- Esperar na cidade (v3.44.0) ----
         function renderHold() {
             const on = holdActive();
@@ -15286,7 +15559,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // qualquer edição marca "não salvo" e recalcula resumos e badges
         const onEdit = (e) => {
-            if (e.target.closest('#pg-dn-import-box, #pg-dn-route-import-box, #pg-dn-route-share-box, #pg-dn-route-name-box, #pg-dn-snap-box') || e.target.id === 'pg-dn-route-sel' || e.target.id === 'pg-dn-sell-search' || e.target.id === 'pg-dn-raidfam-search' || e.target.id === 'pg-dn-sell-order' || e.target.id === 'pg-dn-boss-key' || e.target.id === 'pg-dn-boss-count') return;
+            if (e.target.closest('#pg-dn-import-box, #pg-dn-route-import-box, #pg-dn-route-share-box, #pg-dn-route-name-box, #pg-dn-snap-box') || e.target.id === 'pg-dn-route-sel' || e.target.id === 'pg-dn-sell-search' || e.target.id === 'pg-dn-raidfam-search' || e.target.id === 'pg-dn-sell-order' || e.target.id === 'pg-dn-boss-key' || e.target.id === 'pg-dn-boss-count' || e.target.id === 'pg-dn-ht-list' || e.target.id === 'pg-dn-ht-min') return;   // v3.86.0: teste de hunts não passa pelo Salvar
             if (!e.target.matches('input, select, textarea')) return;
             dirty = true;
             renderDirty();
@@ -15756,6 +16029,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     }
 
     logEvent('script-carregado', { versao: VERSION, familia: familyList().length, guardar: [cfg.depositItems || '', cfg.depositPokes || ''] }); // /log mostra a versão de cada painel
+    htLoad();     // v3.86.0: teste de hunts em andamento na carga anterior continua
     holdLoad();   // v3.44.0: espera na cidade ligada na carga anterior continua (antes de loadResume: a volta da recarga respeita)
     loadResume(); // antes do painel e dos timers: restaura o que a carga anterior guardou
     bossLoad();   // v3.43.0: Auto Boss pedido na carga anterior (o frame do auto-boss-get decide se ainda roda)
@@ -15785,6 +16059,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     setTimeout(humanSniff, 15000);  // v3.40.0: lê o prazo da verificação humana uma vez (REST) para confirmar o formato no log
     setInterval(humanWatchTick, HUMAN_WATCH_MS);   // v3.40.0: janela "Confirme que você é humano" / widget do Turnstile aberto
     setInterval(bossTick, BOSS_TICK_MS);   // v3.43.0: sessão do Auto Boss muda sem frame há 10 min: pergunta ao servidor
+    setInterval(htTick, HT_TICK_MS);   // v3.86.0: teste de hunts
     setInterval(dgTick, DG_TICK_MS);   // v3.68.0: Dungeons (corridas seguidas, baú, chaves da família, volta)
     if (cfg.dungeonEnabled) setTimeout(dgTick, 11000);
     setInterval(raidTick, RAID_TICK_MS);   // v3.64.0: Raid Mundial (entrada enquanto aberta, fim da participação)

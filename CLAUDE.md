@@ -723,7 +723,17 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   cadência do líder NÃO são publicados: o app se calibra colando o log (`golpes`). ERRADO no app da v3.85.0 (provado pelo log em
   11/12/2026): vida do selvagem pela fórmula (~20× menor que a real), `range[4]` como nº de selvagens, recarga do catálogo e "mata em
   1 golpe". **Antes de recomendar hunt ou Pokémon para o time, ler `docs/combate-e-xp.md`** (fatos confirmados × hipóteses, medições
-  reais por hunt, regras práticas e a lista de erros já cometidos). v3.85.1: log `time` traz `quality`/`ivTotal`/`stats` do time.
+  reais por hunt, regras práticas e a lista de erros já cometidos). v3.85.1: log `time` traz `quality`/`ivTotal`/`stats` do time.
+  v3.86.0 **Teste de hunts** (pedido do usuário em 11/12/2026: "mudar sozinho e analisar, 20 min por hunt, autônomo"; aba Treino → 🧪,
+  botão imediato fora do Salvar; módulo `// ---- Teste de hunts (v3.86.0)` antes dos Golpes): a conta fica N min (padrão 20) em cada
+  candidata, mede XP real (field-kill/poke-xp), abates e dano recebido (hits slot -1), volta para a de maior XP/h do treinador e manda a
+  tabela em Alertas. Candidatas: lista do painel ou, vazia, hunt atual + 4 melhores da MESMA região até o nível do time pela estimativa
+  `htScore` (XP base × √velocidade de matar do melhor golpe sem TM; só escolhe, quem decide é a medida). Durante o teste `switchHunt` de
+  outra origem é redirecionado para a hunt do teste (`htRedirect`; já nela = não faz nada, senão as rotas que reentram fariam sair e
+  voltar), exceto `invasao` e hunts especiais; o relógio pausa em viagem/cura/Boss/Invasão-Raid-Dungeon/espera/captcha/líder diferente;
+  1º minuto não conta; cura = hunt marcada "caiu". Estado em `localStorage.pgDiscordNotifyHuntTest` (sobrevive à recarga), último
+  resultado em `pgDiscordNotifyHuntTestLast`. Logs `teste-hunts { fase: candidatas|inicio|redirecionou|hunt-fim|caiu|nao-entrou|fim }`.
+  Teste: `node test/hunttest.test.js`.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10
   Johto), tudo por REST — `GET /api/game/gyms` (`details[].owned/cooldownMs/bonus.state/npcTeam`, `badges/total`, `badgePerk` = +1% XP

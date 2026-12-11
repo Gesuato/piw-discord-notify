@@ -1,0 +1,172 @@
+// Teste de hunts (v3.86.0): candidatas, medição por hunt, pausa, líder caiu, redirecionamento e fim na melhor.
+// Rodar: node test/hunttest.test.js
+const fs = require('fs');
+const path = require('path');
+
+const SCRIPT = path.join(__dirname, '..', 'piw-discord-notify.user.js');
+const START = '    // ---- Teste de hunts (v3.86.0)';
+const END = '    // ---- Golpes usados na hunt';
+
+const CAT = {
+    hunts: [
+        { slug: 'gothita', name: 'Gothita', level: 1000, area: 'johto', looktype: 1 },
+        { slug: 'gothitelle', name: 'Gothitelle', level: 1200, area: 'johto', looktype: 2 },
+        { slug: 'fletchinder', name: 'Fletchinder', level: 1000, area: 'johto', looktype: 3 },
+        { slug: 'espeon', name: 'Espeon', level: 1500, area: 'johto', looktype: 4 },
+        { slug: 'cerulean', name: 'Cerulean', level: 0, area: 'kanto', looktype: 9 },
+        { slug: 'rattata', name: 'Rattata', level: 5, area: 'kanto', looktype: 5 },
+    ],
+    creatures: [
+        { pokeId: 248, name: 'Tyranitar', type1: 'ROCK', type2: 'DARK', baseHp: 100, baseAtk: 134, baseDef: 110, baseSpAtk: 95, baseSpDef: 100, attacks: [
+            { name: 'Crunch', power: 80, type: 'DARK', category: 'PHYSICAL', learnLevel: 47 },
+            { name: 'Stone Edge', power: 100, type: 'ROCK', category: 'PHYSICAL', learnLevel: 63 },
+            { name: 'Crumbling Rain', power: 600, type: 'ROCK', category: 'PHYSICAL', learnLevel: 1, tm: 'ROCK' }] },
+        { pokeId: 15574, name: 'Gothita', area: 'johto', looktype: 1, type1: 'PSYCHIC', baseHp: 45, baseDef: 50, baseSpDef: 65, experience: 548, johtoXpMul: 114.27, johtoTier: 0.667 },
+        { pokeId: 15576, name: 'Gothitelle', area: 'johto', looktype: 2, type1: 'PSYCHIC', baseHp: 70, baseDef: 95, baseSpDef: 110, experience: 6008, johtoXpMul: 13.84, johtoTier: 0.8 },
+        { pokeId: 15662, name: 'Fletchinder', area: 'johto', looktype: 3, type1: 'FIRE', type2: 'FLYING', baseHp: 62, baseDef: 55, baseSpDef: 52, experience: 1508, johtoXpMul: 24.91, johtoTier: 0.667 },
+        { pokeId: 15196, name: 'Espeon', area: 'johto', looktype: 4, type1: 'PSYCHIC', baseHp: 65, baseDef: 60, baseSpDef: 95, experience: 2168, johtoXpMul: 50.84, johtoTier: 1 },
+        { pokeId: 19, name: 'Rattata', looktype: 5, type1: 'NORMAL', baseHp: 30, baseDef: 35, baseSpDef: 35, experience: 50 },
+    ],
+};
+
+function load(init = {}) {
+    const src = fs.readFileSync(SCRIPT, 'utf8').replace(/\r\n/g, '\n');
+    const a = src.indexOf(START), b = src.indexOf(END);
+    if (a < 0 || b < 0) throw new Error('marcadores do teste de hunts não encontrados');
+    const clock = { now: 1_800_000_000_000 };
+    const store = {};
+    const state = { logs: [], hooks: [], switches: [], env: { heal: false, trip: false }, hunt: init.hunt || 'gothita', switching: null,
+        team: init.team || [{ name: 'Tyranitar', level: 1324, leader: true, speciesId: 248 }] };
+    const ctx = {
+        normalize: (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(),
+        huntSlugFromName: (n) => String(n).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''),
+        CITY_SLUGS: ['cerulean', 'pewter', 'viridian', 'shopping'],
+        MAP_MARKERS_URL: '/mm', CREATURES_URL: '/cr',
+        TYPE_CHART: { DARK: { PSYCHIC: 2, FIGHTING: .5, DARK: .5 }, ROCK: { FIRE: 2, FLYING: 2, ICE: 2, BUG: 2 } },
+        fetch: async (u) => ({ ok: true, json: async () => (u === '/mm' ? { hunts: CAT.hunts } : { creatures: CAT.creatures }) }),
+        logEvent: (k, d) => state.logs.push([k, d]),
+        postWebhook: (kind, payload) => state.hooks.push([kind, payload]),
+        playerName: () => 'Treinador',
+        healBusy: () => state.env.heal,
+        localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
+        Date: { now: () => clock.now },
+    };
+    const body = src.slice(a, b);
+    const factory = new Function(...Object.keys(ctx), 'S',
+        'const teamLeader = () => S.team.find(p => p.leader) || S.team[0] || null;' +
+        'let team = S.team; let huntSlug = S.hunt; let huntSwitch = null; let tripRunning = false;' +
+        'const switchHunt = (slug, t, origem) => { const alvo = htRedirect(slug, origem); if (alvo) { if (huntSlug === alvo && !huntSwitch) return true; slug = alvo; } S.switches.push([slug, origem]); huntSlug = slug; return true; };' +
+        body +
+        'return { htStart, htTick, htStop, htActive, htTarget, htOnKill, htOnPokeXp, htOnField, htRedirect, htStatus, htLoad, switchHunt,' +
+        ' setHunt: (s) => { huntSlug = s; }, getHunt: () => huntSlug, setTrip: (v) => { tripRunning = v; }, last: htLast, TICK: HT_TICK_MS };');
+    const api = factory.call({}, ...Object.values(ctx), state);
+    return { api, state, clock, store };
+}
+
+let fails = 0;
+function assert(c, msg) { if (!c) { fails++; console.error('FALHOU:', msg); } else console.log('ok -', msg); }
+
+// Avança o relógio em passos do tique, com `kpm` abates por minuto de `xpk` XP cada (só conta o que o módulo aceita).
+function play(api, clock, minutes, kpm, xpk, dmgPorMin = 0) {
+    const steps = Math.round(minutes * 60000 / api.TICK);
+    for (let i = 0; i < steps; i++) {
+        clock.now += api.TICK;
+        api.htTick();
+        if (!api.htActive()) return;
+        const k = kpm * api.TICK / 60000;
+        // abates fracionários: acumula
+        play.acc = (play.acc || 0) + k;
+        while (play.acc >= 1) { play.acc -= 1; api.htOnKill({ xpGained: xpk }); api.htOnPokeXp({ xpGained: xpk * 0.97 }); }
+        if (dmgPorMin) api.htOnField({ hits: [{ slot: -1, amount: dmgPorMin * api.TICK / 60000 }] });
+    }
+}
+
+(async () => {
+    {
+        const { api, state, clock, store } = load({});
+        const r = await api.htStart('', 20);
+        assert(r.ok, 'iniciou no automático');
+        assert(r.list[0] === 'gothita', 'a hunt atual é a 1ª candidata');
+        assert(!r.list.includes('espeon'), 'hunt acima do nível do time fica de fora');
+        assert(!r.list.includes('rattata') && !r.list.includes('cerulean'), 'só a região da hunt atual, sem cidade');
+        assert(r.list.includes('gothitelle') && r.list.includes('fletchinder'), 'as outras hunts da região entram');
+        const cand = state.logs.find(l => l[0] === 'teste-hunts' && l[1].fase === 'candidatas')[1];
+        assert(cand.estimativa.every(e => e.golpe !== 'Crumbling Rain'), 'TM do catálogo não conta na estimativa');
+
+        // gothita: já está nela; 1º minuto não conta
+        play(api, clock, 1, 10, 140000);
+        assert(api.htTarget() === 'gothita', 'segue na gothita');
+        // redireciona troca de outro módulo e não sai/volta quando já está na hunt
+        const n0 = state.switches.length;
+        api.switchHunt('fletchinder', 1, 'guild');
+        assert(state.switches.length === n0 && api.getHunt() === 'gothita', 'outra rota pedindo outra hunt: fica na do teste');
+        // pausa em viagem não conta tempo nem abate
+        api.setTrip(true);
+        play(api, clock, 5, 10, 140000);
+        api.setTrip(false);
+        play(api, clock, 21, 10, 140000);
+        // passou para a próxima
+        assert(api.htTarget() !== 'gothita', 'depois de 20 min medidos vai para a próxima');
+        const fimG = state.logs.filter(l => l[0] === 'teste-hunts' && l[1].fase === 'hunt-fim')[0][1];
+        assert(fimG.hunt === 'gothita' && Math.abs(fimG.minutos - 20) <= 0.2, 'mediu 20 min (pausa da viagem fora)');
+        assert(Math.abs(fimG.abatesPorMin - 10) <= 0.3 && fimG.xpPorAbate === 140000, 'abates/min e XP por abate');
+        assert(Math.abs(fimG.xpTreinadorPorHora - 84e6) / 84e6 < 0.03, 'XP/h do treinador');
+        assert(store.pgDiscordNotifyHuntTest, 'estado salvo (sobrevive à recarga)');
+
+        // 2ª hunt: o script manda para ela; o líder cai → marca e segue
+        const second = api.htTarget();
+        assert(state.switches.some(s => s[0] === second && s[1] === 'teste'), 'trocou para a 2ª hunt pelo teste');
+        play(api, clock, 3, 9, 185000, 4000);
+        state.env.heal = true;
+        api.htTick();
+        state.env.heal = false;
+        const caiu = state.logs.find(l => l[0] === 'teste-hunts' && l[1].fase === 'hunt-fim' && l[1].hunt === second)[1];
+        assert(caiu.caiu === true, 'líder caiu: hunt marcada e o teste segue');
+
+        // demais hunts
+        while (api.htActive()) play(api, clock, 25, 22, 85000, 3000);
+        const last = api.last();
+        const fimLog = state.logs.find(l => l[0] === 'teste-hunts' && l[1].fase === 'fim')[1];
+        assert(last && last.melhor === fimLog.melhor, 'resultado guardado para o painel');
+        const melhor = last.resultados.filter(x => !x.caiu).sort((a, b) => b.xpTreinadorPorHora - a.xpTreinadorPorHora)[0];
+        assert(fimLog.melhor === melhor.hunt && api.getHunt() === melhor.hunt, 'no fim volta para a melhor XP/h');
+        assert(state.hooks.length === 1 && state.hooks[0][0] === 'alert' && /melhor/.test(state.hooks[0][1].content), 'manda a tabela no canal de Alertas');
+        assert(!store.pgDiscordNotifyHuntTest, 'estado apagado no fim');
+        assert(api.htRedirect('gothita', 'guild') === null, 'sem teste não redireciona nada');
+    }
+    {
+        // lista manual, parar no meio
+        const { api, state, clock } = load({ hunt: 'gothitelle' });
+        const r = await api.htStart('Gothita, gothitelle, nao_existe', 20);
+        assert(r.ok && r.list.join() === 'gothita,gothitelle', 'lista do painel por nome ou slug, ignora a que não existe');
+        assert(state.switches[0] && state.switches[0][0] === 'gothita', 'vai para a 1ª da lista');
+        play(api, clock, 8, 10, 140000);
+        api.htStop();
+        const fim = state.logs.find(l => l[0] === 'teste-hunts' && l[1].fase === 'fim')[1];
+        assert(fim.parado && fim.resultados.length === 1 && fim.resultados[0].motivo === 'interrompido', 'parar guarda o que mediu');
+        assert(fim.melhor === null, 'menos da metade do tempo não vira "melhor"');
+        assert(!api.htActive(), 'parado');
+    }
+    {
+        // recarga no meio: htLoad continua
+        const a1 = load({});
+        await a1.api.htStart('gothita, fletchinder', 20);
+        play(a1.api, a1.clock, 10, 10, 140000);
+        const saved = a1.store.pgDiscordNotifyHuntTest;
+        const a2 = load({});
+        a2.store.pgDiscordNotifyHuntTest = saved;
+        a2.api.htLoad();
+        assert(a2.api.htActive() && a2.api.htTarget() === 'gothita', 'recarga: o teste continua de onde parou');
+        a2.clock.now = a1.clock.now;
+        play(a2.api, a2.clock, 13, 10, 140000);
+        assert(a2.api.htTarget() === 'fletchinder', 'completou os 20 min somando antes e depois da recarga (1º minuto de novo não conta)');
+    }
+    {
+        // time não lido
+        const { api } = load({ team: [] });
+        const r = await api.htStart('', 20);
+        assert(!r.ok && /time/.test(r.motivo), 'sem time lido não começa no automático');
+    }
+    if (fails) { console.error(`${fails} falha(s)`); process.exit(1); }
+    console.log('hunttest.test: tudo ok');
+})();
