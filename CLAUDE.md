@@ -736,6 +736,9 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   v3.86.1 (pedido do usuário: "ir pelo LVL do jogador; mesmo usando poção às vezes ganha mais XP"): select "Hunts até o nível" do
   treinador (padrão; `htTrainerLevel` = `__poke.api['/api/characters/me'].character.level`, senão `dgLevel()`, senão o do time) ou do
   time; log `candidatas { teto, pelo, nivelTime, nivelTreinador }`. Hunts de Johto têm só 3 níveis: 1000, 1200, 1500.
+  v3.86.2 ("só precisa não tomar muito dano"): a melhor = MENOS dano recebido entre as que fazem ≥ (100 − tol)% do maior XP/h
+  (painel "Aceitar até N% menos XP/h", padrão 10, `htTol`; vale para teste em andamento); dano também em `vidasPorMin` (maxHp do líder
+  no início, `htLeaderHp`). O jogo escolhe o golpe por hunt (log: Rhyperior usa Megahorn/Bug na Hatenna, Rock Wrecker no resto).
   Teste: `node test/hunttest.test.js`.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10

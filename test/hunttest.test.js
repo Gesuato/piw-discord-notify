@@ -129,8 +129,10 @@ function play(api, clock, minutes, kpm, xpk, dmgPorMin = 0) {
         const last = api.last();
         const fimLog = state.logs.find(l => l[0] === 'teste-hunts' && l[1].fase === 'fim')[1];
         assert(last && last.melhor === fimLog.melhor, 'resultado guardado para o painel');
-        const melhor = last.resultados.filter(x => !x.caiu).sort((a, b) => b.xpTreinadorPorHora - a.xpTreinadorPorHora)[0];
-        assert(fimLog.melhor === melhor.hunt && api.getHunt() === melhor.hunt, 'no fim volta para a melhor XP/h');
+        const ok = last.resultados.filter(x => !x.caiu);
+        const topo = Math.max(...ok.map(x => x.xpTreinadorPorHora));
+        const melhor = ok.filter(x => x.xpTreinadorPorHora >= topo * 0.9).sort((a, b) => a.danoRecebidoPorMin - b.danoRecebidoPorMin)[0];
+        assert(fimLog.melhor === melhor.hunt && api.getHunt() === melhor.hunt, 'no fim volta para a de menos dano perto do maior XP/h');
         assert(state.hooks.length === 1 && state.hooks[0][0] === 'alert' && /melhor/.test(state.hooks[0][1].content), 'manda a tabela no canal de Alertas');
         assert(!store.pgDiscordNotifyHuntTest, 'estado apagado no fim');
         assert(api.htRedirect('gothita', 'guild') === null, 'sem teste não redireciona nada');
@@ -175,6 +177,19 @@ function play(api, clock, minutes, kpm, xpk, dmgPorMin = 0) {
         const t3 = load({ team: [{ name: 'Tyranitar', level: 1100, leader: true, speciesId: 248 }] });
         const r3 = await t3.api.htStart('', 20, 'treinador');
         assert(r3.ok && !r3.list.includes('gothitelle'), 'sem nível do treinador lido: cai no do time');
+    }
+    {
+        // v3.86.2: menos dano dentro da tolerância; fora dela vence o XP
+        const run = async (tol, dmgA, xpA, dmgB, xpB) => {
+            const t = load({});
+            await t.api.htStart('gothita, fletchinder', 20, 'treinador', tol);
+            play(t.api, t.clock, 22, 10, xpA, dmgA);
+            play(t.api, t.clock, 25, 10, xpB, dmgB);
+            return t.api.last().melhor;
+        };
+        assert(await run(10, 13000, 145000, 1100, 140000) === 'fletchinder', '3% menos XP com 12× menos dano: fica com a de menos dano');
+        assert(await run(10, 13000, 145000, 1100, 120000) === 'gothita', '17% menos XP: o XP vence');
+        assert(await run(0, 13000, 145000, 1100, 140000) === 'gothita', 'tolerância 0 = maior XP/h');
     }
     {
         // time não lido

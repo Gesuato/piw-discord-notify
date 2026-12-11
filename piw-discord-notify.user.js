@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.86.1
+// @version      3.86.2
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.86.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.86.2';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8681,13 +8681,18 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         return { list, motivo: list.length ? null : `nenhuma hunt de ${area} até o nível ${lv}` };
     }
 
-    async function htStart(texto, minutos, teto) {
+    // v3.86.2 (pedido do usuário em 11/12/2026: "só precisa não tomar muito dano"): a melhor hunt é a de MENOS dano recebido entre
+    // as que fazem pelo menos (100 − tol)% do maior XP/h (tol padrão 10). Dano também em "vidas do líder por minuto" (maxHp do frame
+    // `pokes`): na hunt quem cobre o dano é a poção, então é o gasto de poção.
+    function htTol(v) { const n = Number(String(v == null ? '' : v).replace(',', '.')); return Number.isFinite(n) && n >= 0 && n <= 50 ? n : 10; }
+    function htLeaderHp() { const l = teamLeader(); return Number(l && (l.maxHp || (l.stats && l.stats.hp))) || 0; }
+    async function htStart(texto, minutos, teto, tol) {
         if (ht) return { ok: false, motivo: 'já há um teste rodando' };
         const min = Math.max(5, Math.min(120, Math.round(Number(minutos) || 20)));
         let c;
         try { c = await htCandidates(texto, teto); } catch (err) { return { ok: false, motivo: `catálogo do jogo: ${err?.message || err}` }; }
         if (!c.list.length) return { ok: false, motivo: c.motivo };
-        ht = { list: c.list, idx: 0, min, startedAt: Date.now(), from: normalize(huntSlug || '') || null, leader: htLeaderName(), leaderLabel: htLeaderLabel(), results: {}, cur: null };
+        ht = { list: c.list, idx: 0, min, tol: htTol(tol), leaderHp: htLeaderHp(), startedAt: Date.now(), from: normalize(huntSlug || '') || null, leader: htLeaderName(), leaderLabel: htLeaderLabel(), results: {}, cur: null };
         htBegin();
         logEvent('teste-hunts', { fase: 'inicio', hunts: ht.list, minutos: min, lider: ht.leaderLabel });
         htTick();
@@ -8745,7 +8750,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const h = min > 0 ? 60 / min : 0;
         return { hunt: c.slug, minutos: Math.round(min * 10) / 10, abates: c.kills, abatesPorMin: min > 0 ? Math.round(c.kills / min * 10) / 10 : 0,
             xpPorAbate: c.kills ? Math.round(c.xp / c.kills) : 0, xpTreinadorPorHora: Math.round(c.xp * h), xpLiderPorHora: Math.round(c.pokeXp * h),
-            danoRecebidoPorMin: min > 0 ? Math.round(c.dmg / min) : 0, caiu: c.caiu, motivo: motivo || null };
+            danoRecebidoPorMin: min > 0 ? Math.round(c.dmg / min) : 0, vidasPorMin: min > 0 && ht && ht.leaderHp ? Math.round(c.dmg / min / ht.leaderHp * 10) / 10 : null, caiu: c.caiu, motivo: motivo || null };
     }
     function htNext(motivo) {
         const c = ht.cur;
@@ -8759,8 +8764,11 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     function htFinish(parado) {
         const res = ht.list.map(s => ht.results[s]).filter(Boolean);
         const validas = res.filter(r => !r.caiu && r.minutos >= ht.min * 0.5);
-        const best = validas.slice().sort((a, b) => b.xpTreinadorPorHora - a.xpTreinadorPorHora)[0] || null;
-        const fim = { at: Date.now(), lider: ht.leaderLabel, minutos: ht.min, resultados: res, melhor: best ? best.hunt : null, parado: Boolean(parado) };
+        const topo = validas.reduce((m, r) => Math.max(m, r.xpTreinadorPorHora), 0);
+        const tol = htTol(ht.tol);
+        const best = validas.filter(r => r.xpTreinadorPorHora >= topo * (1 - tol / 100))
+            .sort((a, b) => a.danoRecebidoPorMin - b.danoRecebidoPorMin || b.xpTreinadorPorHora - a.xpTreinadorPorHora)[0] || null;
+        const fim = { at: Date.now(), lider: ht.leaderLabel, minutos: ht.min, tolerancia: tol, resultados: res, melhor: best ? best.hunt : null, parado: Boolean(parado) };
         try { localStorage.setItem(HT_LAST_KEY, JSON.stringify(fim)); } catch { /* sem espaço */ }
         const volta = best ? best.hunt : ht.from;
         ht = null; htSave();
@@ -8768,11 +8776,11 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const fmt = (x) => x >= 1e6 ? `${(x / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi` : x >= 1e3 ? `${Math.round(x / 1e3)} mil` : String(x);
         const who = playerName();
         const linhas = res.slice().sort((a, b) => b.xpTreinadorPorHora - a.xpTreinadorPorHora).map(r =>
-            `${r.hunt === fim.melhor ? '🏆' : '•'} **${r.hunt}** — ${fmt(r.xpTreinadorPorHora)} XP/h · ${r.abatesPorMin} abates/min · ${fmt(r.xpPorAbate)}/abate · dano recebido ${fmt(r.danoRecebidoPorMin)}/min · ${r.minutos} min${r.caiu ? ' · ⚠ líder caiu' : ''}${r.motivo && !r.caiu ? ` · ${r.motivo}` : ''}`);
+            `${r.hunt === fim.melhor ? '🏆' : '•'} **${r.hunt}** — ${fmt(r.xpTreinadorPorHora)} XP/h · ${r.abatesPorMin} abates/min · ${fmt(r.xpPorAbate)}/abate · dano recebido ${fmt(r.danoRecebidoPorMin)}/min${r.vidasPorMin != null ? ` (${r.vidasPorMin} vidas)` : ''} · ${r.minutos} min${r.caiu ? ' · ⚠ líder caiu' : ''}${r.motivo && !r.caiu ? ` · ${r.motivo}` : ''}`);
         postWebhook('alert', {
             content: `🧪 ${who ? `**${who}**` : 'Sua conta'}: teste de hunts ${parado ? 'interrompido' : 'concluído'}${best ? ` — melhor: **${best.hunt}** (${fmt(best.xpTreinadorPorHora)} XP/h)` : ''}`,
             username: 'Poke Idle World',
-            embeds: [{ title: `Teste de hunts (${fim.lider || 'líder'}, ${fim.minutos} min por hunt)`, description: (linhas.join('\n') || 'Nenhuma hunt medida.') + (volta ? `\n\nVoltando para **${volta}**.` : ''), color: 0x57f287 }],
+            embeds: [{ title: `Teste de hunts (${fim.lider || 'líder'}, ${fim.minutos} min por hunt; melhor = menos dano até ${tol}% abaixo do maior XP/h)`, description: (linhas.join('\n') || 'Nenhuma hunt medida.') + (volta ? `\n\nVoltando para **${volta}**.` : ''), color: 0x57f287 }],
         }, { evento: 'teste-hunts', melhor: fim.melhor });
         if (volta && normalize(huntSlug || '') !== volta && !(typeof holdActive === 'function' && holdActive())) switchHunt(volta, 1, 'teste');
         htNotify();
@@ -13697,10 +13705,11 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 <section class="dn-pane" data-pane="treino" hidden>
                     <div class="dn-section">
                         <h3>🧪 Teste de hunts</h3>
-                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, os abates e o dano recebido, e no fim volta para a de maior XP/h e manda a tabela no canal de Alertas. Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder, até o nível escolhido abaixo (do treinador = inclui hunts acima do líder; ele pode gastar poção ou cair, e a hunt em que cair fica marcada). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
+                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, os abates e o dano recebido, e no fim volta para a de MENOS dano entre as que ficam perto do maior XP/h e manda a tabela no canal de Alertas. Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder, até o nível escolhido abaixo (do treinador = inclui hunts acima do líder; ele pode gastar poção ou cair, e a hunt em que cair fica marcada). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
                         <label class="dn-field"><span>Hunts (vazio = automático)</span><input id="pg-dn-ht-list" class="dn-input" type="text" placeholder="ex.: gothita, gothitelle, gothorita"></label>
                         <div class="dn-inline">Minutos por hunt <input id="pg-dn-ht-min" class="dn-input dn-input--sm" type="number" min="5" max="120" step="1" value="20"></div>
                         <div class="dn-inline">Hunts até o nível <select id="pg-dn-ht-cap" class="dn-input"><option value="treinador">do treinador</option><option value="time">do time (líder)</option></select></div>
+                        <div class="dn-inline">Aceitar até <input id="pg-dn-ht-tol" class="dn-input dn-input--sm" type="number" min="0" max="50" step="1" value="10">% menos XP/h para tomar menos dano</div>
                         <div class="dn-status"><span>🧪</span><span id="pg-dn-ht-status"></span></div>
                         <div class="dn-actions"><button type="button" class="dn-btn dn-btn--primary" id="pg-dn-ht">🧪 Iniciar teste</button></div>
                     </div>
@@ -15354,12 +15363,12 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         $('#pg-dn-ht').onclick = async () => {
             if (htActive()) { htStop(); flash('■ Teste parado: voltando para a melhor hunt medida até agora.', 'ok', 6000); renderHt(); return; }
             flash('🧪 Escolhendo as hunts…', 'info', 4000);
-            const r = await htStart($('#pg-dn-ht-list').value, $('#pg-dn-ht-min').value, $('#pg-dn-ht-cap').value);
+            const r = await htStart($('#pg-dn-ht-list').value, $('#pg-dn-ht-min').value, $('#pg-dn-ht-cap').value, $('#pg-dn-ht-tol').value);
             if (r.ok) flash(`🧪 Teste iniciado: ${r.list.join(', ')} (${r.min} min cada).`, 'ok', 8000);
             else flash(`🧪 Não comecei o teste: ${r.motivo}.`, 'warn');
             renderHt();
         };
-        for (const id of ['#pg-dn-ht-list', '#pg-dn-ht-min', '#pg-dn-ht-cap']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } }, true);   // Enter não salva o painel
+        for (const id of ['#pg-dn-ht-list', '#pg-dn-ht-min', '#pg-dn-ht-cap', '#pg-dn-ht-tol']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } }, true);   // Enter não salva o painel
         onHtChange = () => { if (!panel.hidden) renderHt(); };
         renderHt();
         setInterval(() => { if (!panel.hidden && htActive()) renderHt(); }, 15000);
@@ -15570,7 +15579,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // qualquer edição marca "não salvo" e recalcula resumos e badges
         const onEdit = (e) => {
-            if (e.target.closest('#pg-dn-import-box, #pg-dn-route-import-box, #pg-dn-route-share-box, #pg-dn-route-name-box, #pg-dn-snap-box') || e.target.id === 'pg-dn-route-sel' || e.target.id === 'pg-dn-sell-search' || e.target.id === 'pg-dn-raidfam-search' || e.target.id === 'pg-dn-sell-order' || e.target.id === 'pg-dn-boss-key' || e.target.id === 'pg-dn-boss-count' || e.target.id === 'pg-dn-ht-list' || e.target.id === 'pg-dn-ht-min' || e.target.id === 'pg-dn-ht-cap') return;   // v3.86.0: teste de hunts não passa pelo Salvar
+            if (e.target.closest('#pg-dn-import-box, #pg-dn-route-import-box, #pg-dn-route-share-box, #pg-dn-route-name-box, #pg-dn-snap-box') || e.target.id === 'pg-dn-route-sel' || e.target.id === 'pg-dn-sell-search' || e.target.id === 'pg-dn-raidfam-search' || e.target.id === 'pg-dn-sell-order' || e.target.id === 'pg-dn-boss-key' || e.target.id === 'pg-dn-boss-count' || e.target.id === 'pg-dn-ht-list' || e.target.id === 'pg-dn-ht-min' || e.target.id === 'pg-dn-ht-cap' || e.target.id === 'pg-dn-ht-tol') return;   // v3.86.0: teste de hunts não passa pelo Salvar
             if (!e.target.matches('input, select, textarea')) return;
             dirty = true;
             renderDirty();
