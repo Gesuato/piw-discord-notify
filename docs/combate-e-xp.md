@@ -135,6 +135,29 @@ a escolha de Pokémon se valer. O que se sabe:
 4. Na dúvida, MEDIR: deixar 15–20 min na hunt e ler o log `golpes` (`python tools/read-panel-logs.py --panel N
    --kinds golpes`). Comparar `xpTreinadorPorHora` e `recebidos.dano`.
 
+2º teste da conta2 (v3.86.3, candidatas até o nível do TREINADOR 1221, tolerância 10%), 11/12/2026 21:28Z em diante — em andamento:
+
+| Hunt | Abates/min | XP/h treinador | Dano recebido/min |
+|---|---|---|---|
+| Hatenna | 14,1 | 120,5 mi | 23.010 |
+| Archen | 16,8 | 129,6 mi | 6.294 |
+| Fletchinder, Vanillite, Beartic | – | (rodando) | – |
+
+- A mesma hunt variou entre os testes (Hatenna 135,5 → 120,5 mi/h): diferença de < 10% entre testes diferentes não é conclusiva;
+  comparar hunts no MESMO teste.
+- A Minun (vencedora do 1º teste pelo dano) ficou de fora: a nota `htScore` a pôs em 8º. Plano: teste manual "minun, archen".
+- `vidasPorMin` saiu `null`: o máximo de HP do líder não era conhecido no início (`teamLeader()` sem lista `pokes` na hunt). Corrigir.
+
+## Time para o Nightmare (pedido do usuário em 11/12/2026, a analisar em outra sessão)
+
+- No Nightmare **os 6 Pokémon do time lutam juntos** (não só o líder). Ideia do usuário: 1 tank (Aggron) + o resto dano de pedra.
+- Omastar = dano de água e pedra; com ele no time, a hunt ideal seria de tipo fogo (fraco a água e a pedra).
+- Pokémon atuais do usuário: Tyranitar, Aggron, Golem, Omastar, Archen, Rhyperior, Rhydon.
+- **O Rhydon PODE ter o TM** (o usuário confirmou; a Pokepedia/site diz que TM é só para o último estágio, e está errado — o Rhydon
+  já usou o Crumbling Rain no log). Não descartar pré-evolução por causa de TM.
+- Nada disso foi medido ainda: o Teste de hunts mede só o líder (`hits` slot -1 e XP); no Nightmare, medir antes como o dano e o XP
+  se dividem entre os 6.
+
 ## Como escolher Pokémon para o time
 
 - O que importa é **o melhor golpe de dano** do Pokémon (poder × STAB × efetividade amplificada) contra as hunts
