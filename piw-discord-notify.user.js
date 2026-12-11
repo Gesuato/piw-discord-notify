@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.86.0
+// @version      3.86.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.86.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.86.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8578,6 +8578,14 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const s = normalize(slug || '');
         return !s || CITY_SLUGS.includes(s) || s === 'pesca' || /_boss$/.test(s) || /^(rocket|raid|dungeon)_/.test(s);
     }
+    // v3.86.1 (pedido do usuário em 11/12/2026: "ir pelo LVL do jogador e não do Pokémon; às vezes, mesmo usando poção, ganha mais
+    // XP"): nível do TREINADOR, pelo mesmo objeto que o PokeGrid lê; senão o último estado da Dungeon (`me.level`).
+    function htTrainerLevel() {
+        let lv = 0;
+        try { lv = Number(window.__poke?.api?.['/api/characters/me']?.character?.level) || 0; } catch { lv = 0; }
+        if (!lv && typeof dgLevel === 'function') { try { lv = dgLevel() || 0; } catch { lv = 0; } }
+        return lv;
+    }
     function htLeaderLabel() { const l = teamLeader(); return l ? `${l.name} lv${l.level}` : null; }
     function htLeaderName() { const l = teamLeader(); return l ? normalize(l.name) : null; }
 
@@ -8634,7 +8642,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const speed = best / Math.max(1, hp);
         return { xp, speed, score: xp * Math.sqrt(speed), golpe: bestMove, eff: bestEff };
     }
-    async function htCandidates(texto) {
+    async function htCandidates(texto, teto) {
         const cat = await htCatalog();
         const hunts = cat.hunts.filter(h => h && h.slug && Number(h.level) > 0);
         const bySlug = new Map(hunts.map(h => [normalize(h.slug), h]));
@@ -8649,7 +8657,9 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         }
         const leader = teamLeader();
         if (!leader) return { list: [], motivo: 'time ainda não lido (abra o time no jogo ou espere a lista)' };
-        const lv = Math.max(...team.map(p => Number(p.level) || 0));
+        const teamLv = Math.max(...team.map(p => Number(p.level) || 0));
+        const trainerLv = htTrainerLevel();
+        const lv = teto === 'time' || !trainerLv ? teamLv : trainerLv;
         const leaderC = cat.creatures.find(c => Number(c.pokeId) === Number(leader.speciesId)) || cat.creatures.find(c => normalize(c.name) === normalize(leader.name) && !c.area);
         if (!leaderC) return { list: [], motivo: `não achei ${leader.name} no catálogo` };
         const cur = normalize(huntSlug || (typeof lastRealHunt === 'string' ? lastRealHunt : '') || '');
@@ -8667,15 +8677,15 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const list = [];
         if (bySlug.has(cur) && !htSpecial(cur)) list.push(cur);
         for (const x of scored) { if (list.length >= HT_AUTO_COUNT + (list.includes(cur) ? 1 : 0)) break; if (!list.includes(x.slug)) list.push(x.slug); }
-        logEvent('teste-hunts', { fase: 'candidatas', area, nivelTime: lv, lider: htLeaderLabel(), escolhidas: list, estimativa: scored.slice(0, 8).map(x => ({ hunt: x.slug, xpBase: Math.round(x.xp), golpe: x.golpe, eff: x.eff, nota: Math.round(x.score) })) });
+        logEvent('teste-hunts', { fase: 'candidatas', area, teto: lv, pelo: lv === teamLv && teto === 'time' ? 'time' : trainerLv ? 'treinador' : 'time (nível do treinador não lido)', nivelTime: teamLv, nivelTreinador: trainerLv || null, lider: htLeaderLabel(), escolhidas: list, estimativa: scored.slice(0, 8).map(x => ({ hunt: x.slug, xpBase: Math.round(x.xp), golpe: x.golpe, eff: x.eff, nota: Math.round(x.score) })) });
         return { list, motivo: list.length ? null : `nenhuma hunt de ${area} até o nível ${lv}` };
     }
 
-    async function htStart(texto, minutos) {
+    async function htStart(texto, minutos, teto) {
         if (ht) return { ok: false, motivo: 'já há um teste rodando' };
         const min = Math.max(5, Math.min(120, Math.round(Number(minutos) || 20)));
         let c;
-        try { c = await htCandidates(texto); } catch (err) { return { ok: false, motivo: `catálogo do jogo: ${err?.message || err}` }; }
+        try { c = await htCandidates(texto, teto); } catch (err) { return { ok: false, motivo: `catálogo do jogo: ${err?.message || err}` }; }
         if (!c.list.length) return { ok: false, motivo: c.motivo };
         ht = { list: c.list, idx: 0, min, startedAt: Date.now(), from: normalize(huntSlug || '') || null, leader: htLeaderName(), leaderLabel: htLeaderLabel(), results: {}, cur: null };
         htBegin();
@@ -13687,9 +13697,10 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 <section class="dn-pane" data-pane="treino" hidden>
                     <div class="dn-section">
                         <h3>🧪 Teste de hunts</h3>
-                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, os abates e o dano recebido, e no fim volta para a de maior XP/h e manda a tabela no canal de Alertas. Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder (até o nível do time). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
+                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, os abates e o dano recebido, e no fim volta para a de maior XP/h e manda a tabela no canal de Alertas. Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder, até o nível escolhido abaixo (do treinador = inclui hunts acima do líder; ele pode gastar poção ou cair, e a hunt em que cair fica marcada). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
                         <label class="dn-field"><span>Hunts (vazio = automático)</span><input id="pg-dn-ht-list" class="dn-input" type="text" placeholder="ex.: gothita, gothitelle, gothorita"></label>
                         <div class="dn-inline">Minutos por hunt <input id="pg-dn-ht-min" class="dn-input dn-input--sm" type="number" min="5" max="120" step="1" value="20"></div>
+                        <div class="dn-inline">Hunts até o nível <select id="pg-dn-ht-cap" class="dn-input"><option value="treinador">do treinador</option><option value="time">do time (líder)</option></select></div>
                         <div class="dn-status"><span>🧪</span><span id="pg-dn-ht-status"></span></div>
                         <div class="dn-actions"><button type="button" class="dn-btn dn-btn--primary" id="pg-dn-ht">🧪 Iniciar teste</button></div>
                     </div>
@@ -15343,12 +15354,12 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         $('#pg-dn-ht').onclick = async () => {
             if (htActive()) { htStop(); flash('■ Teste parado: voltando para a melhor hunt medida até agora.', 'ok', 6000); renderHt(); return; }
             flash('🧪 Escolhendo as hunts…', 'info', 4000);
-            const r = await htStart($('#pg-dn-ht-list').value, $('#pg-dn-ht-min').value);
+            const r = await htStart($('#pg-dn-ht-list').value, $('#pg-dn-ht-min').value, $('#pg-dn-ht-cap').value);
             if (r.ok) flash(`🧪 Teste iniciado: ${r.list.join(', ')} (${r.min} min cada).`, 'ok', 8000);
             else flash(`🧪 Não comecei o teste: ${r.motivo}.`, 'warn');
             renderHt();
         };
-        for (const id of ['#pg-dn-ht-list', '#pg-dn-ht-min']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } }, true);   // Enter não salva o painel
+        for (const id of ['#pg-dn-ht-list', '#pg-dn-ht-min', '#pg-dn-ht-cap']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } }, true);   // Enter não salva o painel
         onHtChange = () => { if (!panel.hidden) renderHt(); };
         renderHt();
         setInterval(() => { if (!panel.hidden && htActive()) renderHt(); }, 15000);
@@ -15559,7 +15570,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // qualquer edição marca "não salvo" e recalcula resumos e badges
         const onEdit = (e) => {
-            if (e.target.closest('#pg-dn-import-box, #pg-dn-route-import-box, #pg-dn-route-share-box, #pg-dn-route-name-box, #pg-dn-snap-box') || e.target.id === 'pg-dn-route-sel' || e.target.id === 'pg-dn-sell-search' || e.target.id === 'pg-dn-raidfam-search' || e.target.id === 'pg-dn-sell-order' || e.target.id === 'pg-dn-boss-key' || e.target.id === 'pg-dn-boss-count' || e.target.id === 'pg-dn-ht-list' || e.target.id === 'pg-dn-ht-min') return;   // v3.86.0: teste de hunts não passa pelo Salvar
+            if (e.target.closest('#pg-dn-import-box, #pg-dn-route-import-box, #pg-dn-route-share-box, #pg-dn-route-name-box, #pg-dn-snap-box') || e.target.id === 'pg-dn-route-sel' || e.target.id === 'pg-dn-sell-search' || e.target.id === 'pg-dn-raidfam-search' || e.target.id === 'pg-dn-sell-order' || e.target.id === 'pg-dn-boss-key' || e.target.id === 'pg-dn-boss-count' || e.target.id === 'pg-dn-ht-list' || e.target.id === 'pg-dn-ht-min' || e.target.id === 'pg-dn-ht-cap') return;   // v3.86.0: teste de hunts não passa pelo Salvar
             if (!e.target.matches('input, select, textarea')) return;
             dirty = true;
             renderDirty();

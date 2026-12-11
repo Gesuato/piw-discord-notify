@@ -733,6 +733,9 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   voltar), exceto `invasao` e hunts especiais; o relógio pausa em viagem/cura/Boss/Invasão-Raid-Dungeon/espera/captcha/líder diferente;
   1º minuto não conta; cura = hunt marcada "caiu". Estado em `localStorage.pgDiscordNotifyHuntTest` (sobrevive à recarga), último
   resultado em `pgDiscordNotifyHuntTestLast`. Logs `teste-hunts { fase: candidatas|inicio|redirecionou|hunt-fim|caiu|nao-entrou|fim }`.
+  v3.86.1 (pedido do usuário: "ir pelo LVL do jogador; mesmo usando poção às vezes ganha mais XP"): select "Hunts até o nível" do
+  treinador (padrão; `htTrainerLevel` = `__poke.api['/api/characters/me'].character.level`, senão `dgLevel()`, senão o do time) ou do
+  time; log `candidatas { teto, pelo, nivelTime, nivelTreinador }`. Hunts de Johto têm só 3 níveis: 1000, 1200, 1500.
   Teste: `node test/hunttest.test.js`.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10

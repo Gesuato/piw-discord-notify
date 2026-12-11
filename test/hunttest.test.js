@@ -50,6 +50,7 @@ function load(init = {}) {
         healBusy: () => state.env.heal,
         localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
         Date: { now: () => clock.now },
+        window: { __poke: { api: { '/api/characters/me': { character: { level: init.trainerLevel || 0 } } } } },
     };
     const body = src.slice(a, b);
     const factory = new Function(...Object.keys(ctx), 'S',
@@ -160,6 +161,20 @@ function play(api, clock, minutes, kpm, xpk, dmgPorMin = 0) {
         a2.clock.now = a1.clock.now;
         play(a2.api, a2.clock, 13, 10, 140000);
         assert(a2.api.htTarget() === 'fletchinder', 'completou os 20 min somando antes e depois da recarga (1º minuto de novo não conta)');
+    }
+    {
+        // v3.86.1: teto pelo nível do treinador (padrão) ou do time
+        const t1 = load({ team: [{ name: 'Tyranitar', level: 1100, leader: true, speciesId: 248 }], trainerLevel: 1250 });
+        const r1 = await t1.api.htStart('', 20, 'treinador');
+        assert(r1.ok && r1.list.includes('gothitelle'), 'treinador lv1250 com líder 1100: hunt 1200 entra');
+        const c1 = t1.state.logs.find(l => l[1].fase === 'candidatas')[1];
+        assert(c1.teto === 1250 && c1.pelo === 'treinador' && c1.nivelTime === 1100, 'log diz o teto e por quê');
+        const t2 = load({ team: [{ name: 'Tyranitar', level: 1100, leader: true, speciesId: 248 }], trainerLevel: 1250 });
+        const r2 = await t2.api.htStart('', 20, 'time');
+        assert(r2.ok && !r2.list.includes('gothitelle'), 'pelo time: hunt acima do líder fica de fora');
+        const t3 = load({ team: [{ name: 'Tyranitar', level: 1100, leader: true, speciesId: 248 }] });
+        const r3 = await t3.api.htStart('', 20, 'treinador');
+        assert(r3.ok && !r3.list.includes('gothitelle'), 'sem nível do treinador lido: cai no do time');
     }
     {
         // time não lido
