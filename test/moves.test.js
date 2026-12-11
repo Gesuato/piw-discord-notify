@@ -19,7 +19,7 @@ function load(init) {
         Date: { now: () => clock.now },
     };
     const factory = new Function(...Object.keys(ctx), 'let huntSlug = arguments[arguments.length - 1].hunt;' + src.slice(a, b) +
-        'return { onField: (m) => { huntSlug = arguments[arguments.length - 1].hunt; movesOnField(m); }, flush: movesFlush, MOVES_LOG_MS };');
+        'return { onField: (m) => { huntSlug = arguments[arguments.length - 1].hunt; movesOnField(m); }, onKill: (m) => { huntSlug = arguments[arguments.length - 1].hunt; movesOnKill(m); }, onPokeXp: movesOnPokeXp, flush: movesFlush, MOVES_LOG_MS };');
     const api = factory(...Object.values(ctx), state);
     return { api, state, clock };
 }
@@ -66,6 +66,25 @@ function assert(c, msg) { if (!c) { fails++; console.error('FALHOU:', msg); } el
     api.onField({ type: 'field', mobs: [], hits: [{ slot: 0, move: 'Bite', amount: 10 }] });
     const ult = state.logs.filter(l => l[0] === 'golpes').pop()[1];
     assert(state.logs.filter(l => l[0] === 'golpes').length === 2 && ult.motivo === 'troca de hunt ou líder', 'troca de líder fecha o resumo');
+}
+
+{
+    // v3.85.0: ritmo real da hunt (abates, XP por abate e por hora, selvagens na tela)
+    const { api, state, clock } = load({ hunt: 'gothita' });
+    const mobs = (vivos) => Array.from({ length: 9 }, (_, i) => ({ slot: i, name: 'Gothita', hp: i < vivos ? 100 : 0, maxHp: 3850, dead: i >= vivos }));
+    api.onField({ type: 'field', mobs: mobs(9), hits: [] });
+    for (let i = 0; i < 20; i++) {
+        clock.now += 6_000;
+        api.onField({ type: 'field', mobs: mobs(i % 2 ? 9 : 5), hits: [] });
+        api.onKill({ type: 'field-kill', xpGained: 62620 });
+        api.onPokeXp({ type: 'poke-xp', xpGained: 62620 });
+    }
+    api.flush('teste');
+    const g = state.logs.find(l => l[0] === 'golpes')[1];
+    assert(g.abates === 20 && g.xpPorAbate === 62620, 'conta abates e XP por abate');
+    assert(g.minutos === 2 && g.abatesPorMin === 10 && g.xpTreinadorPorHora === 62620 * 600 && g.xpLiderPorHora === 62620 * 600, 'abates por minuto e XP por hora');
+    assert(g.selvagensMax === 9 && g.selvagensVivosMedia === 7.1 && g.vidaSelvagem.Gothita === 3850, 'selvagens na tela e vida máxima');
+    assert(g.frames === 0 && g.golpes.length === 0, 'resumo sai mesmo sem acerto lido');
 }
 
 if (fails) { console.error(`${fails} falha(s)`); process.exit(1); }

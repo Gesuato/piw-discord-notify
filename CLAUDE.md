@@ -709,7 +709,19 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   no log — `golpes-campos`). `movesOnField` conta por golpe usos (frames com o golpe; área = 1 uso, vários acertos), acertos, dano,
   % da vida máxima por acerto e o intervalo real entre usos; log `golpes { hunt, lider, minutos, golpes[{ golpe, usos, acertos,
   intervaloMedioS, intervaloMinS, vidaPorAcertoPct, parteDoDanoPct }], recebidos }` a cada 5 min ou na troca de hunt/líder.
-  Teste: `node test/moves.test.js`.
+  Teste: `node test/moves.test.js`.
+  v3.85.0 (simulador de farm, pedido do usuário em 11/12/2026: "um segundo aplicativo que simule farms em Johto e diga a melhor XP"):
+  o mesmo resumo `golpes` traz `abates`, `abatesPorMin`, `xpTreinador`/`xpPorAbate`/`xpTreinadorPorHora` (field-kill), `xpLider`/
+  `xpLiderPorHora` (poke-xp), `selvagensMax`/`selvagensVivosMedia` e `vidaSelvagem` (maxHp por espécie) — `movesOnKill`/`movesOnPokeXp`;
+  janela fecha também sem acerto lido. O app é `tools/simulador-farm.html` (gerado por `python tools/build-simulador.py` a partir do
+  template `tools/simulador-farm.template.html`; dados públicos `creatures.json` + `map-markers` embutidos, abre em file://).
+  FATOS da Pokepedia (bundle de 11/12/2026): XP por abate é FIXO por espécie (`experience`), e em Johto/Orre multiplicado por
+  `johtoXpMul`/`orreXpMul` do catálogo (Gothita de Johto = 548 × 114,27 ≈ 62.620; o painel "XP por abate" da Pokepedia mostra só o
+  `experience` cru); `johtoTier`/`orreTier` (0,667/0,8/1) ainda sem uso confirmado (o simulador usa como multiplicador dos stats do
+  selvagem, opcional); selvagem da hunt tem vida ×5 e dano ×1,8; vantagem de tipo amplificada (×2→×2,5, ×4→×5,5, resistência ÷1,5);
+  stat = round((base + 2×growth) × nível/100 × Qualidade^exp); XP total p/ nível L = round(50/3 × (L³ − 6L² + 17L − 12)). Respawn e
+  cadência do líder NÃO são publicados: o app se calibra colando o log (`golpes`). Em 11/12/2026 todo líder das contas 1–2 mata em
+  1 golpe em Johto, então o ranking = selvagens na tela × XP por abate.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10
   Johto), tudo por REST — `GET /api/game/gyms` (`details[].owned/cooldownMs/bonus.state/npcTeam`, `badges/total`, `badgePerk` = +1% XP

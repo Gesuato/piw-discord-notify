@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.84.0
+// @version      3.85.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.84.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.85.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8544,6 +8544,10 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     // Pokémon). Por golpe nosso: usos (frames em que ele aparece; golpe de área acerta vários selvagens no mesmo frame),
     // acertos, dano, % da vida máxima do selvagem por acerto e o intervalo REAL entre usos. Resumo no log `golpes` a cada
     // 5 min (ou ao trocar de hunt/líder); `golpes-campos` 1x com as chaves de um acerto. Só lê, nunca envia nada.
+    // v3.85.0 (simulador de farm em `tools/simulador-farm.html`): o mesmo resumo traz o RITMO real da hunt — abates
+    // (`field-kill`), XP do treinador (`xpGained` do field-kill) e do líder (`xpGained` do poke-xp) por abate e por hora,
+    // e quantos selvagens o frame `field` mostra ao mesmo tempo (máximo e média dos vivos), com a vida máxima por espécie.
+    // É o que calibra o simulador (cadência e respawn não estão em nenhum arquivo público do jogo).
     const MOVES_LOG_MS = 5 * 60 * 1000;
     let movesWin = null;
     let movesFieldsLogged = false;
@@ -8555,7 +8559,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     function movesFlush(motivo) {
         const w = movesWin;
         movesWin = null;
-        if (!w || !w.frames) return;
+        if (!w || (!w.frames && !w.kills)) return;
         const r1 = (x) => Math.round(x * 10) / 10;
         const golpes = Object.entries(w.moves).map(([nome, g]) => {
             const gaps = g.gaps.slice().sort((a, b) => a - b);
@@ -8572,29 +8576,63 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         }).sort((a, b) => b.dano - a.dano);
         const danoTotal = golpes.reduce((t, g) => t + g.dano, 0) || 1;
         for (const g of golpes) g.parteDoDanoPct = r1(g.dano * 100 / danoTotal);
+        const min = (w.last - w.since) / 60000;
+        const perH = (x) => (min > 0.5 ? Math.round(x * 60 / min) : null);
         logEvent('golpes', {
-            motivo, hunt: w.hunt, lider: w.leader, minutos: r1((w.last - w.since) / 60000), frames: w.frames,
+            motivo, hunt: w.hunt, lider: w.leader, minutos: r1(min), frames: w.frames,
+            abates: w.kills, abatesPorMin: min > 0.5 ? r1(w.kills / min) : null,
+            xpTreinador: w.xp, xpPorAbate: w.kills ? Math.round(w.xp / w.kills) : null, xpTreinadorPorHora: perH(w.xp),
+            xpLider: w.pokeXp, xpLiderPorHora: perH(w.pokeXp),
+            selvagensMax: w.mobsMax, selvagensVivosMedia: w.mobsN ? r1(w.mobsSum / w.mobsN) : null, vidaSelvagem: w.mobHp,
             recebidos: { acertos: w.taken, dano: w.takenDmg }, golpes,
         });
     }
 
+    function movesWindow(now) {
+        const hunt = huntSlug || null;
+        const leader = movesLeaderLabel();
+        if (movesWin && (movesWin.hunt !== hunt || movesWin.leader !== leader)) movesFlush('troca de hunt ou líder');
+        if (movesWin && now - movesWin.since >= MOVES_LOG_MS) movesFlush('periodo');
+        if (!movesWin) movesWin = { since: now, last: now, hunt, leader, frames: 0, taken: 0, takenDmg: 0, moves: {}, kills: 0, xp: 0, pokeXp: 0, mobsMax: 0, mobsSum: 0, mobsN: 0, mobHp: {} };
+        movesWin.last = now;
+        return movesWin;
+    }
+
+    // v3.85.0: abate e XP reais (field-kill / poke-xp) entram na mesma janela do resumo `golpes`.
+    function movesOnKill(m) {
+        if (!huntSlug) return;
+        const w = movesWindow(Date.now());
+        w.kills++;
+        w.xp += Number(m && m.xpGained) || 0;
+    }
+
+    function movesOnPokeXp(m) {
+        if (!huntSlug || !movesWin) return;
+        movesWin.pokeXp += Number(m && m.xpGained) || 0;
+    }
+
     function movesOnField(m) {
         const hits = Array.isArray(m && m.hits) ? m.hits : null;
+        const mobs = Array.isArray(m && m.mobs) ? m.mobs : [];
+        if (mobs.length && huntSlug) {
+            const w = movesWindow(Date.now());
+            const alive = mobs.filter(x => x && !x.dead && !(Number(x.hp) <= 0));
+            w.mobsMax = Math.max(w.mobsMax, mobs.length);
+            w.mobsSum += alive.length; w.mobsN++;
+            for (const x of mobs) {
+                const nm = x && x.name ? String(x.name) : null;
+                const mx = Number(x && x.maxHp) || 0;
+                if (nm && mx > 0 && Object.keys(w.mobHp).length < 6) w.mobHp[nm] = Math.max(w.mobHp[nm] || 0, mx);
+            }
+        }
         if (!hits || !hits.length) return;
         if (!movesFieldsLogged) {
             movesFieldsLogged = true;
             logEvent('golpes-campos', { chaves: Object.keys(hits[0] || {}), exemplo: hits.slice(0, 3), chavesMob: Object.keys((m.mobs && m.mobs[0]) || {}) });
         }
         const now = Date.now();
-        const hunt = huntSlug || null;
-        const leader = movesLeaderLabel();
-        if (movesWin && (movesWin.hunt !== hunt || movesWin.leader !== leader)) movesFlush('troca de hunt ou líder');
-        if (movesWin && now - movesWin.since >= MOVES_LOG_MS) movesFlush('periodo');
-        if (!movesWin) movesWin = { since: now, last: now, hunt, leader, frames: 0, taken: 0, takenDmg: 0, moves: {} };
-        const w = movesWin;
+        const w = movesWindow(now);
         w.frames++;
-        w.last = now;
-        const mobs = Array.isArray(m.mobs) ? m.mobs : [];
         const usedNow = new Set();
         for (const h of hits) {
             if (!h || typeof h !== 'object') continue;
@@ -12654,7 +12692,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         if (message.type === 'guild-dirty') { guildOnDirty(); return; }
         if (message.type === 'fishing-cooldown' || message.type === 'fishing-levelup') { fishOnMessage(message); return; }
         if (message.type === 'error') { handleGameError(message); return; }
-        if (message.type === 'poke-xp') { idleOnAlive(); handlePokeXp(message); evolveOnPokeXp(message); return; }
+        if (message.type === 'poke-xp') { idleOnAlive(); handlePokeXp(message); evolveOnPokeXp(message); movesOnPokeXp(message); return; }
         if (message.type === 'field' || message.type === 'field-init') {
             lastFieldAt = Date.now();
             if (message.type === 'field') healOnField(message);
@@ -12670,7 +12708,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         if (message.type === 'auto-boss') { bossOnFrame(message); return; }   // v3.43.0: Auto Boss do jogo (estado/encerramento)
         if (message.type === 'gym-global') { gymOnGlobal(message); return; }   // v3.45.0: anúncio global do ginásio (só log)
         if (message.type === 'field-teleport-city') { healOnTeleport(); return; }   // o sintético da viagem já saiu acima
-        if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); return; }
+        if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); movesOnKill(message); return; }
         if (message.type === 'inventory' && Array.isArray(message.items)) { clanOnInventory(message.items); supplyOnInventory(message.items); bossOnInventory(message.items); sellOnInventory(message.items); return; }
         if (message.type === 'balls' && message.counts && typeof message.counts === 'object') { handleBalls(message); return; }
         if (message.type === 'pokes' && Array.isArray(message.list)) { logEvent('pokes-frame', { total: message.list.length, time: message.list.filter(p => p && p.team).map(p => `${p.name} lv${p.level}`), hunt: huntSlug || null }); updateTeam(message.list); healOnPokes(message.list); idleOnPokes(message.list);handlePokesList(message.list); pokeSellOnPokes(message.list); catchOnPokes(message.list); evolveOnPokes(message.list); breedOnPokes(message.list); return; }

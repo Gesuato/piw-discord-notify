@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador de farm</title>
+<meta name="claude:search" content="Simulador de farm do Poke Idle World: escolha o Pokémon líder, nível, qualidade e IV, e a página simula todas as hunts de uma região (Johto por padrão) e ordena por XP por hora. Mostra dano por golpe, golpes para matar, abates por minuto e risco, e se calibra colando o log real do jogo. Parece uma tabela de ranking com barras.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;800&family=Press+Start+2P&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbf7f0,#16110e);--ink:light-dark(#1d1410,#f4ece3);--mut:light-dark(#6d5f55,#b3a497);--line:light-dark(#e6dccf,#3a2f28);--card:light-dark(#fff,#211a15);--acc:#d6391b;--gold:light-dark(#c98a00,#f2b632);--ok:light-dark(#1f7a3f,#58c57e);--warn:light-dark(#a35a00,#f0a040);--bad:light-dark(#b3261e,#ff7a6e);--bar:light-dark(#f0d9c9,#4a2e22)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header.band{background:var(--acc);color:#fff8f2}
+h1{font:400 clamp(18px,3vw,28px)/1.3 "Press Start 2P",monospace;margin:0 0 8px}
+header p{margin:0;max-width:70ch}
+h2{font-size:24px;line-height:1.1;margin:0 0 12px;font-weight:800}
+.top{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:860px){.top{grid-template-columns:minmax(0,1fr)}}
+form{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+form .full{grid-column:1/-1}
+label{display:grid;gap:4px;font-size:14px;font-weight:600;color:var(--mut)}
+input,select,button,textarea{font:inherit;font-size:16px;color:var(--ink)}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px;width:100%}
+textarea{min-height:110px;font-size:14px;font-family:ui-monospace,Consolas,monospace}
+button{min-height:44px;border-radius:8px;border:0;background:var(--ink);color:var(--bg);font-weight:800;padding:0 16px;cursor:pointer}
+button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.chk{display:flex;flex-wrap:wrap;gap:8px}
+.chk label{display:flex;align-items:center;gap:6px;color:var(--ink);font-weight:400;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-height:44px}
+.chk input{width:auto;min-height:0}
+details{grid-column:1/-1}
+details>summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+details .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.win{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
+.win .big{font-size:clamp(32px,5vw,52px);line-height:1.05;font-weight:800;margin:4px 0}
+.win .xp{color:var(--acc);font-weight:800;font-size:22px}
+.mut{color:var(--mut)}
+.small{font-size:14px}
+.rows{display:grid;gap:6px;margin-top:16px}
+.row{display:grid;grid-template-columns:minmax(0,170px) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:15px;cursor:pointer;border-radius:6px;padding:2px 4px}
+.row:hover,.row.sel{background:var(--bar)}
+.row .b{height:18px;background:var(--line);border-radius:4px;overflow:hidden}
+.row .b i{display:block;height:100%;background:var(--acc)}
+.row.lock{opacity:.45}
+.row.cur .n::after{content:" (atual)";color:var(--gold);font-weight:700}
+.row .v{font-variant-numeric:tabular-nums;font-weight:700;text-align:right}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child,th.l,td.l{text-align:left}
+th{font-size:13px;color:var(--mut);font-weight:600;cursor:pointer;user-select:none}
+tbody tr{cursor:pointer}
+tbody tr:hover,tbody tr.sel{background:var(--bar)}
+tr.lock td{opacity:.5}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:99px;border:1px solid currentColor}
+.r0{color:var(--ok)}.r1{color:var(--warn)}.r2{color:var(--bad)}
+.det{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:16px}
+.note{border-left:4px solid var(--gold);padding:8px 12px;background:var(--card);border-radius:0 8px 8px 0}
+.flex{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+ul{padding-left:20px}
+@media(max-width:600px){table{font-size:13px}.row{grid-template-columns:minmax(0,120px) minmax(0,1fr) auto}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>Simulador de farm</h1>
+<p>Escolha o seu líder e a região: o simulador roda cada hunt com as fórmulas da Pokepedia do jogo e ordena pela XP por hora. Cole o log do painel 🔔 no fim da página para calibrar com o seu jogo de verdade.</p>
+</div></header>
+
+<section class="band"><div class="wrap top">
+<form id="f" autocomplete="off">
+<label class="full">Pokémon líder<input id="sp" list="spl" value="Tyranitar"><datalist id="spl"></datalist></label>
+<label>Nível<input id="lv" type="number" min="1" step="1" value="1324"></label>
+<label>Região<select id="rg"><option value="johto">Johto</option><option value="kanto">Kanto</option><option value="outland">Outland</option><option value="orre">Orre</option><option value="nightmare">Nightmare</option></select></label>
+<label>Qualidade<input id="q" type="number" min="0.5" max="5" step="0.001" value="1.3"></label>
+<label>IV total (0 a 192)<input id="iv" type="number" min="0" max="192" step="1" value="120"></label>
+<label>Bônus de XP (%)<input id="bx" type="number" min="0" step="1" value="0"></label>
+<label>Hunt atual<select id="cur"><option value="">—</option></select></label>
+<div class="full"><div class="mut small" style="margin-bottom:6px">Golpes de TM (área) que o líder tem</div><div class="chk" id="tms"></div></div>
+<label class="full">TM de área que o catálogo não lista para ele<select id="xtm"><option value="">nenhum</option></select></label>
+<label class="full" style="display:flex;align-items:center;gap:8px;color:var(--ink);font-weight:400"><input id="up" type="checkbox" style="width:auto;min-height:0"> Contar hunts acima do nível do líder</label>
+<details id="adv"><summary>Hipóteses do modelo</summary>
+<div class="grid">
+<label>Respawn de cada selvagem (s)<input id="rs" type="number" min="0" step="1" value="30"></label>
+<label>Intervalo entre golpes do líder (s)<input id="cd" type="number" min="0.1" step="0.1" value="1"></label>
+<label>Selvagem ataca a cada (s)<input id="ma" type="number" min="0.5" step="0.5" value="3"></label>
+<label>Vida do selvagem (×)<input id="hm" type="number" min="1" step="0.5" value="5"></label>
+<label>Dano do selvagem (×)<input id="dm" type="number" min="0.1" step="0.1" value="1.8"></label>
+<label>IV médio do selvagem (por stat)<input id="mg" type="number" min="0" max="32" step="1" value="16"></label>
+<label class="full" style="display:flex;align-items:center;gap:8px;color:var(--ink);font-weight:400"><input id="tk" type="checkbox" checked style="width:auto;min-height:0"> Usar o "tier" da região como multiplicador dos stats do selvagem</label>
+<button type="button" class="sec full" id="rst">Voltar às hipóteses padrão</button>
+</div>
+</details>
+</form>
+<div>
+<div class="win" id="win"></div>
+<div class="rows" id="rows"></div>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>Todas as hunts da região</h2>
+<p class="mut small" id="sum"></p>
+<div class="scroll"><table class="stack" id="tb"><thead><tr>
+<th data-k="n" class="l">Hunt</th><th data-k="lv">Nível</th><th data-k="q">Selvagens</th><th data-k="xpk">XP/abate</th><th data-k="hit">Golpes p/ matar</th><th data-k="kpm">Abates/min</th><th data-k="xph">XP/hora</th><th data-k="lvh">Níveis/h</th><th data-k="risk">Dano recebido</th><th data-k="med">Medido XP/h</th>
+</tr></thead><tbody></tbody></table></div>
+<div class="det" id="det"></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Calibrar com o seu log</h2>
+<p>A partir da v3.85.0 o script do painel 🔔 grava a cada 5 minutos, por hunt, os abates por minuto, o XP real por abate e quantos selvagens aparecem (evento <code>golpes</code>). Fique uns 15 minutos numa hunt, aperte <b>Copiar log</b> na aba Sistema e cole aqui. O simulador ajusta o respawn e o bônus de XP para bater com o que o jogo mostrou.</p>
+<textarea id="log" placeholder="Cole aqui o JSON do Copiar log (ou a saída do tools/read-panel-logs.py)"></textarea>
+<div class="flex" style="margin-top:8px"><button type="button" id="cal">Calibrar</button><button type="button" class="sec" id="clr">Apagar medições</button></div>
+<div id="calout" class="small" style="margin-top:12px"></div>
+<h2 style="margin-top:28px">De onde vêm os números</h2>
+<ul class="small">
+<li><b>XP por abate</b> = "XP por abate" da espécie × multiplicador da região (<code>johtoXpMul</code> / <code>orreXpMul</code> do catálogo do jogo). Ex.: Gothita de Johto = 548 × 114,27 ≈ 62.620. Bônus (VIP, boost, streak, slot) entram no campo de bônus.</li>
+<li><b>Stats</b> = round((base + 2×growth) × nível/100 × qualidade), fórmula da Pokepedia (Power). O IV total é dividido igual entre os 6 stats.</li>
+<li><b>Selvagens</b> = nível da hunt, IV médio, vida ×5 e dano ×1,8 (Pokepedia, "Combate na Hunt"). Quantos aparecem juntos vem do mapa do jogo até ser medido.</li>
+<li><b>Dano</b> = fórmula clássica de Pokémon (nível, poder do golpe, ataque/defesa, STAB 1,5, aleatório médio 0,925) com a vantagem de tipo amplificada do jogo: ×2 vira ×2,5, ×4 vira ×5,5, resistência divide por 1,5.</li>
+<li><b>Dano recebido</b> só compara hunts entre si (× o da hunt atual): a vida que o jogo dá ao líder não segue a fórmula de stat, então o valor absoluto não serve para dizer "morre ou não".</li>
+<li><b>Hunts acima do nível do líder</b> ficam de fora do ranking, como nas rotas do script (que só vão até o nível do time).</li>
+<li><b>Líder</b> usa o golpe pronto que mais causa dano; golpes de TM acertam todos os selvagens vivos. Respawn e intervalo entre golpes não são publicados pelo jogo: por isso a calibração.</li>
+</ul>
+<p class="mut small">Dados do jogo de <span id="gen"></span>. Para atualizar: <code>python tools/build-simulador.py</code>.</p>
+</div></section>
+
+<script>
+{
+const D = /*DADOS*/null;
+const CHART = {
+NORMAL:{ROCK:.5,GHOST:0,STEEL:.5},FIRE:{FIRE:.5,WATER:.5,GRASS:2,ICE:2,BUG:2,ROCK:.5,DRAGON:.5,STEEL:2},
+WATER:{FIRE:2,WATER:.5,GRASS:.5,GROUND:2,ROCK:2,DRAGON:.5},ELECTRIC:{WATER:2,ELECTRIC:.5,GRASS:.5,GROUND:0,FLYING:2,DRAGON:.5},
+GRASS:{FIRE:.5,WATER:2,GRASS:.5,POISON:.5,GROUND:2,FLYING:.5,BUG:.5,ROCK:2,DRAGON:.5,STEEL:.5},
+ICE:{FIRE:.5,WATER:.5,GRASS:2,ICE:.5,GROUND:2,FLYING:2,DRAGON:2,STEEL:.5},
+FIGHTING:{NORMAL:2,ICE:2,POISON:.5,FLYING:.5,PSYCHIC:.5,BUG:.5,ROCK:2,GHOST:0,DARK:2,STEEL:2,FAIRY:.5},
+POISON:{GRASS:2,POISON:.5,GROUND:.5,ROCK:.5,GHOST:.5,STEEL:0,FAIRY:2},GROUND:{FIRE:2,ELECTRIC:2,GRASS:.5,POISON:2,FLYING:0,BUG:.5,ROCK:2,STEEL:2},
+FLYING:{ELECTRIC:.5,GRASS:2,FIGHTING:2,BUG:2,ROCK:.5,STEEL:.5},PSYCHIC:{FIGHTING:2,POISON:2,PSYCHIC:.5,DARK:0,STEEL:.5},
+BUG:{FIRE:.5,GRASS:2,FIGHTING:.5,POISON:.5,FLYING:.5,PSYCHIC:2,GHOST:.5,DARK:2,STEEL:.5,FAIRY:.5},
+ROCK:{FIRE:2,ICE:2,FIGHTING:.5,GROUND:.5,FLYING:2,BUG:2,STEEL:.5},GHOST:{NORMAL:0,PSYCHIC:2,GHOST:2,DARK:.5},
+DRAGON:{DRAGON:2,STEEL:.5,FAIRY:0},DARK:{FIGHTING:.5,PSYCHIC:2,GHOST:2,DARK:.5,FAIRY:.5},
+STEEL:{FIRE:.5,WATER:.5,ELECTRIC:.5,ICE:2,ROCK:2,STEEL:.5,FAIRY:2},FAIRY:{FIRE:.5,FIGHTING:2,POISON:.5,DRAGON:2,DARK:2,STEEL:.5}};
+const DEF = { rs: 30, cd: 1, ma: 3, hm: 5, dm: 1.8, mg: 16, tk: true };
+const KEY = 'simFarm';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nf = new Intl.NumberFormat('pt-BR');
+const big = (x) => x >= 1e9 ? (x / 1e9).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' bi' : x >= 1e6 ? (x / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' mi' : x >= 1e4 ? (x / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : nf.format(Math.round(x));
+const r1 = (x) => x.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+
+const base = D.creatures.filter(c => !c.a);
+const byName = new Map(base.map(c => [c.n.toLowerCase(), c]));
+$('spl').innerHTML = base.map(c => `<option value="${esc(c.n)}">`).join('');
+$('gen').textContent = D.geradoEm.split('-').reverse().join('/');
+
+let st = {};
+try { st = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { st = {}; }
+st.tmOff = st.tmOff || {};
+st.med = st.med || {};
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
+const FIELDS = ['sp', 'lv', 'rg', 'q', 'iv', 'bx', 'rs', 'cd', 'ma', 'hm', 'dm', 'mg', 'xtm'];
+const TMS = [...new Map(D.creatures.flatMap(c => c.mv.filter(m => m[6])).map(m => [m[0], m])).values()].sort((a, b) => a[0].localeCompare(b[0]));
+$('xtm').innerHTML += TMS.map(m => `<option value="${esc(m[0])}">${esc(m[0])} (${esc(m[2])}, ${m[1]}, ${m[4] / 1000}s)</option>`).join('');
+for (const k of FIELDS) if (st[k] != null) $(k).value = st[k];
+if (st.tk != null) $('tk').checked = st.tk;
+if (st.up != null) $('up').checked = st.up;
+
+function eff(type, defTypes) {
+    let m = 1;
+    for (const t of defTypes) { const v = (CHART[type] || {})[t]; if (v != null) m *= v; }
+    if (m > 1) return 1 + (m - 1) * 1.5;
+    if (m > 0 && m < 1) return m / 1.5;
+    return m;
+}
+const stat = (b, g, L, Q) => Math.round((b + 2 * g) * L / 100 * Q);
+function stats(c, L, Q, g) { return c.s.map(b => Math.max(1, stat(b, g, L, Q))); }
+function damage(move, att, attL, attT, def, defT) {
+    const [, pw, type, cat] = move;
+    const A = cat === 'P' ? att[1] : att[3], Dd = cat === 'P' ? def[2] : def[4];
+    const b = Math.floor(Math.floor(2 * attL / 5 + 2) * pw * A / Math.max(1, Dd) / 50) + 2;
+    const e = eff(type, defT);
+    return { dmg: b * (attT.includes(type) ? 1.5 : 1) * e * 0.925, e };
+}
+
+function inputs() {
+    const v = (k) => Number($(k).value);
+    const sp = byName.get($('sp').value.trim().toLowerCase()) || null;
+    return { sp, lv: Math.max(1, v('lv') || 1), rg: $('rg').value, q: v('q') || 1, iv: Math.min(192, Math.max(0, v('iv') || 0)), bx: v('bx') || 0,
+        rs: Math.max(0, v('rs')), cd: Math.max(0.1, v('cd') || 1), ma: Math.max(0.5, v('ma') || 3), hm: Math.max(1, v('hm') || 5), dm: v('dm') || 1.8,
+        mg: Math.min(32, Math.max(0, v('mg'))), tk: $('tk').checked, up: $('up').checked, cur: $('cur').value, xtm: $('xtm').value };
+}
+function leaderMoves(sp, lv, xtm) {
+    const own = sp.mv.filter(m => m[5] <= lv && (!m[6] || !st.tmOff[sp.n + '|' + m[0]]));
+    const x = xtm && TMS.find(m => m[0] === xtm);
+    return x && !own.some(m => m[0] === x[0]) ? own.concat([x]) : own;
+}
+function mobOf(h) {
+    return D.creatures.find(c => c.lt === h.lt && c.a === h.a) || D.creatures.find(c => c.lt === h.lt && !c.a) || D.creatures.find(c => c.lt === h.lt);
+}
+
+// Simula 20 min de hunt: o líder usa a cada `cd` s o golpe pronto que mais causa dano; TM acerta todos os vivos.
+function simulate(h, P, o) {
+    const mob = mobOf(h);
+    if (!mob) return null;
+    const ml = h.lv, k = o.tk && mob.k ? mob.k : 1;
+    const ms = stats(mob, ml, k, o.mg);
+    const maxHp = Math.round(ms[0] * o.hm);
+    const n = Math.max(1, (st.med[h.s] && st.med[h.s].mobs) || h.q);
+    const moves = P.moves.map(m => ({ m, aoe: !!m[6], cdS: Math.max(o.cd, m[4] / 1000), ...damage(m, P.st, P.lv, P.sp.t, ms, mob.t) })).filter(x => x.dmg > 0);
+    const xpk = mob.x * (mob.m || 1) * (1 + o.bx / 100);
+    const out = { h, mob, maxHp, n, xpk, moves, kpm: 0, xph: 0, hit: null, risk: 0 };
+    if (!moves.length) { out.hit = Infinity; return out; }
+    const bestSingle = Math.max(...moves.map(x => x.dmg));
+    out.hit = Math.ceil(maxHp / bestSingle);
+    const T = 1200;
+    const hp = new Array(n).fill(maxHp), back = new Array(n).fill(0), ready = moves.map(() => 0);
+    let t = 0, kills = 0, guard = 0;
+    while (t < T && guard++ < 200000) {
+        for (let i = 0; i < n; i++) if (hp[i] <= 0 && back[i] <= t) hp[i] = maxHp;
+        const alive = []; for (let i = 0; i < n; i++) if (hp[i] > 0) alive.push(i);
+        if (!alive.length) { t = Math.max(t + 0.05, Math.min(...back)); continue; }
+        let best = -1, val = 0;
+        const low = alive.reduce((a, i) => hp[i] < hp[a] ? i : a, alive[0]);
+        moves.forEach((x, j) => {
+            if (ready[j] > t) return;
+            const v = x.aoe ? alive.reduce((s, i) => s + Math.min(hp[i], x.dmg), 0) : Math.min(hp[low], x.dmg);
+            if (v > val) { val = v; best = j; }
+        });
+        if (best < 0) { t = Math.max(t + 0.05, Math.min(...ready)); continue; }
+        const x = moves[best];
+        for (const i of (x.aoe ? alive : [low])) {
+            hp[i] -= x.dmg;
+            if (hp[i] <= 0) { kills++; back[i] = t + o.rs; }
+        }
+        ready[best] = t + x.cdS;
+        t += o.cd;
+    }
+    out.kpm = kills / (T / 60);
+    out.xph = out.kpm * 60 * xpk;
+    // Dano recebido: melhor golpe do selvagem contra o líder, ×dano da hunt, cada selvagem a cada `ma` s.
+    // A vida real do líder no jogo não bate com a fórmula de stat (a conta farma em paz onde a conta dá "morreria"),
+    // então o número só vale COMPARADO com a hunt atual (coluna "Dano recebido" = × o da hunt atual).
+    const mm = mob.mv.filter(m => m[5] <= ml);
+    let hitIn = 0;
+    for (const m of mm) hitIn = Math.max(hitIn, damage(m, ms, ml, mob.t, P.st, P.sp.t).dmg * o.dm);
+    out.risk = hitIn * n * 60 / o.ma;
+    return out;
+}
+
+function player(o, sp, lv) {
+    sp = sp || o.sp; lv = lv || o.lv;
+    return { sp, lv, st: stats(sp, lv, o.q, o.iv / 6), moves: leaderMoves(sp, lv, o.xtm) };
+}
+const lvXp = (L) => Math.round(50 / 3 * (L ** 3 - 6 * L ** 2 + 17 * L - 12));
+
+let sortK = 'xph', sortDir = -1, selS = null, last = [];
+
+function renderTms(sp) {
+    const tms = sp ? sp.mv.filter(m => m[6]) : [];
+    $('tms').innerHTML = tms.length ? tms.map(m => `<label><input type="checkbox" data-tm="${esc(m[0])}" ${st.tmOff[sp.n + '|' + m[0]] ? '' : 'checked'}> ${esc(m[0])} <span class="mut small">${esc(m[2])} · ${m[1]} · ${m[4] / 1000}s</span></label>`).join('')
+        : '<span class="mut small">Esta espécie não tem golpe de TM no catálogo.</span>';
+}
+
+function run() {
+    const o = inputs();
+    for (const k of FIELDS) st[k] = $(k).value;
+    st.tk = o.tk; st.up = o.up; save();
+    const hunts = D.hunts.filter(h => h.a === o.rg).sort((a, b) => a.lv - b.lv || a.n.localeCompare(b.n));
+    const curSel = $('cur').value;
+    $('cur').innerHTML = '<option value="">—</option>' + hunts.map(h => `<option value="${esc(h.s)}">${esc(h.n)} (lv ${h.lv})</option>`).join('');
+    $('cur').value = hunts.some(h => h.s === curSel) ? curSel : (hunts.some(h => h.s === st.cur) ? st.cur : '');
+    st.cur = $('cur').value; save();
+    if (!o.sp) {
+        $('win').innerHTML = '<p>Escolha um Pokémon da lista (nome da espécie, como na Pokédex).</p>';
+        $('rows').innerHTML = ''; $('tb').tBodies[0].innerHTML = ''; $('det').innerHTML = ''; return;
+    }
+    const P = player(o);
+    last = hunts.map(h => simulate(h, P, o)).filter(Boolean).map(r => {
+        r.lock = r.h.lv > o.lv;
+        r.lvh = r.xph / Math.max(1, lvXp(o.lv + 1) - lvXp(o.lv));
+        r.med = st.med[r.h.s] && st.med[r.h.s].xph || null;
+        return r;
+    });
+    const cur0 = last.find(r => r.h.s === st.cur);
+    for (const r of last) {
+        r.rel = cur0 && cur0.risk > 0 ? r.risk / cur0.risk : null;
+        r.riskLv = r.rel == null ? -1 : r.rel <= 1.25 ? 0 : r.rel <= 2.5 ? 1 : 2;
+    }
+    const open = last.filter(r => o.up || !r.lock);
+    const best = open.slice().sort((a, b) => b.xph - a.xph)[0];
+    const cur = last.find(r => r.h.s === st.cur);
+    if (best) {
+        const gain = cur && cur !== best && cur.xph > 0 ? ` — ${r1((best.xph / cur.xph - 1) * 100)}% a mais que ${esc(cur.h.n)}` : '';
+        $('win').innerHTML = `<div class="mut">Melhor hunt para ${esc(P.sp.n)} lv ${nf.format(P.lv)} em ${esc($('rg').selectedOptions[0].textContent)}</div>
+<div class="big">${esc(best.h.n)}</div>
+<div class="xp">${big(best.xph)} XP/hora · ${r1(best.lvh)} nível/h</div>
+<div class="small mut" style="margin-top:6px">${best.n} selvagens · ${big(best.xpk)} XP por abate · ${r1(best.kpm)} abates/min · morre em ${best.hit} golpe(s) do melhor golpe${gain}</div>`;
+    } else {
+        $('win').innerHTML = `<p>Nenhuma hunt desta região está liberada para ${esc(P.sp.n)} lv ${nf.format(P.lv)}. As hunts aparecem apagadas quando o nível delas passa o do líder (marque "Contar hunts acima do nível do líder" para incluí-las).</p>`;
+    }
+    const top = last.slice().sort((a, b) => (o.up ? 0 : a.lock - b.lock) || b.xph - a.xph).slice(0, 12);
+    const mx = Math.max(1, ...top.map(r => r.xph));
+    $('rows').innerHTML = top.map(r => `<div class="row${r.lock ? ' lock' : ''}${r.h.s === st.cur ? ' cur' : ''}${r.h.s === selS ? ' sel' : ''}" data-s="${esc(r.h.s)}"><span class="n">${esc(r.h.n)}</span><span class="b"><i style="width:${(r.xph / mx * 100).toFixed(1)}%"></i></span><span class="v">${big(r.xph)}/h</span></div>`).join('');
+    const locked = last.filter(r => r.lock).length;
+    $('sum').textContent = `${last.length} hunts. ${locked ? locked + ' acima do nível do líder (apagadas). ' : ''}Clique numa linha para ver os golpes.`;
+    renderTable();
+    renderDet();
+}
+
+function renderTable() {
+    const val = (r, k) => k === 'n' ? r.h.n : k === 'lv' ? r.h.lv : k === 'q' ? r.n : k === 'risk' ? r.risk : k === 'med' ? (r.med || 0) : r[k];
+    const rows = last.slice().sort((a, b) => { const x = val(a, sortK), y = val(b, sortK); return (typeof x === 'string' ? x.localeCompare(y) : x - y) * sortDir; });
+    $('tb').tBodies[0].innerHTML = rows.map(r => `<tr data-s="${esc(r.h.s)}" class="${r.lock ? 'lock' : ''}${r.h.s === selS ? ' sel' : ''}">
+<td>${esc(r.h.n)}${r.h.s === st.cur ? ' <span class="tag" style="color:var(--gold)">atual</span>' : ''}</td><td>${nf.format(r.h.lv)}</td><td>${r.n}${st.med[r.h.s] && st.med[r.h.s].mobs ? '*' : ''}</td><td>${big(r.xpk)}</td>
+<td>${r.hit === Infinity ? '—' : r.hit}</td><td>${r1(r.kpm)}</td><td><b>${big(r.xph)}</b></td><td>${r1(r.lvh)}</td>
+<td>${r.rel == null ? '—' : `<span class="tag r${r.riskLv}">×${r1(r.rel)}</span>`}</td><td>${r.med ? big(r.med) : ''}</td></tr>`).join('');
+}
+
+function renderDet() {
+    const r = last.find(x => x.h.s === selS);
+    if (!r) { $('det').innerHTML = '<span class="mut">Clique numa hunt para ver o dano de cada golpe do líder contra ela.</span>'; return; }
+    const mv = r.moves.slice().sort((a, b) => b.dmg * (b.aoe ? r.n : 1) - a.dmg * (a.aoe ? r.n : 1));
+    $('det').innerHTML = `<h2>${esc(r.h.n)} <span class="mut small">lv ${nf.format(r.h.lv)} · ${esc(r.mob.t.join('/'))} · vida ${big(r.maxHp)} · ${r.n} selvagens</span></h2>
+<div class="scroll"><table><thead><tr><th class="l">Golpe</th><th class="l">Tipo</th><th>Poder</th><th>Recarga</th><th>Efetividade</th><th>Dano</th><th>% da vida</th><th>Golpes p/ matar</th></tr></thead><tbody>
+${mv.map(x => `<tr><td>${esc(x.m[0])}${x.aoe ? ' <span class="tag">área</span>' : ''}</td><td class="l">${esc(x.m[2])}</td><td>${x.m[1]}</td><td>${r1(x.m[4] / 1000)} s</td><td>×${r1(x.e)}</td><td>${big(x.dmg)}</td><td>${r1(Math.min(999, x.dmg / r.maxHp * 100))}%</td><td>${Math.ceil(r.maxHp / x.dmg)}</td></tr>`).join('')}
+</tbody></table></div>
+<p class="small mut">${r.rel == null ? 'Escolha a "Hunt atual" para comparar o dano que o líder leva aqui com o de lá.' : `O líder leva ×${r1(r.rel)} o dano que leva na hunt atual (estimativa: só vale como comparação).`}</p>`;
+}
+
+function select(s) { selS = s; for (const el of document.querySelectorAll('[data-s]')) el.classList.toggle('sel', el.dataset.s === s); renderDet(); $('det').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+
+// ---- calibração pelo log `golpes` do painel 🔔 (v3.85.0)
+function parseLog(txt) {
+    const out = [];
+    const take = (e) => { if (e && e.kind === 'golpes' && e.data && e.data.hunt) out.push(e.data); };
+    try { const j = JSON.parse(txt); (Array.isArray(j) ? j : (j.log || j.events || [])).forEach(take); } catch {
+        for (const line of txt.split(/\r?\n/)) { const i = line.indexOf('{'); if (i < 0) continue; try { take(JSON.parse(line.slice(i))); } catch {} }
+    }
+    return out;
+}
+function calibrate() {
+    const o = inputs();
+    const ev = parseLog($('log').value).filter(e => e.abates > 0 && e.minutos >= 2);
+    if (!ev.length) { $('calout').innerHTML = '<p class="note">Nenhum evento <code>golpes</code> com abates no texto. Precisa do script v3.85.0 ou mais novo e de alguns minutos de hunt.</p>'; return; }
+    const agg = {};
+    for (const e of ev) {
+        const a = agg[e.hunt] || (agg[e.hunt] = { min: 0, kills: 0, xp: 0, mobs: 0, lider: e.lider });
+        a.min += e.minutos; a.kills += e.abates; a.xp += e.xpTreinador || 0; a.mobs = Math.max(a.mobs, e.selvagensMax || 0); a.lider = e.lider || a.lider;
+    }
+    const lines = []; let rsW = 0, rsSum = 0, bxW = 0, bxSum = 0;
+    for (const [slug, a] of Object.entries(agg)) {
+        const h = D.hunts.find(x => x.s === slug);
+        st.med[slug] = { mobs: a.mobs || null, xph: a.xp * 60 / a.min, kpm: a.kills / a.min };
+        if (!h) { lines.push(`${esc(slug)}: hunt fora do mapa público, só guardei a medição.`); continue; }
+        const m = /^(.*) lv(\d+)$/.exec(a.lider || '');
+        const sp = (m && byName.get(m[1].toLowerCase())) || o.sp;
+        const P = player(o, sp, m ? Number(m[2]) : o.lv);
+        const kpm = a.kills / a.min, xpk = a.kills ? a.xp / a.kills : 0;
+        const mob = mobOf(h);
+        if (mob && xpk) { const ratio = xpk / (mob.x * (mob.m || 1)); bxSum += (ratio - 1) * 100 * a.min; bxW += a.min; }
+        const at = (rs) => (simulate(h, P, { ...o, rs, bx: 0 }) || { kpm: 0 }).kpm;
+        let lo = 0, hi = 600, note = '';
+        if (at(lo) < kpm) note = ' (mais rápido que o modelo consegue: diminua o intervalo entre golpes)';
+        else if (at(hi) > kpm) note = ' (mais lento que 600 s de respawn: o líder deve estar errando ou morrendo)';
+        else { for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (at(mid) > kpm) lo = mid; else hi = mid; } rsSum += hi * a.min; rsW += a.min; }
+        lines.push(`<b>${esc(h.n)}</b> (${esc(a.lider || '?')}, ${r1(a.min)} min): ${r1(kpm)} abates/min, ${big(xpk)} XP/abate, ${big(a.xp * 60 / a.min)} XP/h, até ${a.mobs || '?'} selvagens na tela${hi < 600 && !note ? ` → respawn ≈ ${r1(hi)} s` : note}.`);
+    }
+    if (rsW) { $('rs').value = Math.round(rsSum / rsW); }
+    if (bxW) { $('bx').value = Math.max(0, Math.round(bxSum / bxW)); }
+    save();
+    $('calout').innerHTML = `<ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul><p>${rsW ? `Respawn ajustado para <b>${$('rs').value} s</b>. ` : ''}${bxW ? `Bônus de XP ajustado para <b>${$('bx').value}%</b> (XP real ÷ XP do catálogo).` : ''}</p>`;
+    run();
+}
+
+$('f').addEventListener('input', (e) => {
+    if (e.target.dataset.tm != null) { const o = inputs(); if (o.sp) { const k = o.sp.n + '|' + e.target.dataset.tm; if (e.target.checked) delete st.tmOff[k]; else st.tmOff[k] = 1; } }
+    if (e.target.id === 'sp') renderTms(inputs().sp);
+    run();
+});
+$('f').addEventListener('submit', (e) => e.preventDefault());
+$('rst').addEventListener('click', () => { for (const [k, v] of Object.entries(DEF)) { if (k === 'tk') $('tk').checked = v; else $(k).value = v; } run(); });
+$('rows').addEventListener('click', (e) => { const el = e.target.closest('[data-s]'); if (el) select(el.dataset.s); });
+$('tb').addEventListener('click', (e) => {
+    const th = e.target.closest('th');
+    if (th) { const k = th.dataset.k; sortDir = sortK === k ? -sortDir : (k === 'n' ? 1 : -1); sortK = k; renderTable(); return; }
+    const tr = e.target.closest('tr[data-s]'); if (tr) select(tr.dataset.s);
+});
+$('cal').addEventListener('click', calibrate);
+$('clr').addEventListener('click', () => { st.med = {}; save(); $('calout').textContent = 'Medições apagadas.'; run(); });
+
+renderTms(inputs().sp);
+run();
+}
+</script>
+</body>
+</html>
