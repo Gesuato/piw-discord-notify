@@ -135,18 +135,29 @@ a escolha de Pokémon se valer. O que se sabe:
 4. Na dúvida, MEDIR: deixar 15–20 min na hunt e ler o log `golpes` (`python tools/read-panel-logs.py --panel N
    --kinds golpes`). Comparar `xpTreinadorPorHora` e `recebidos.dano`.
 
-2º teste da conta2 (v3.86.3, candidatas até o nível do TREINADOR 1221, tolerância 10%), 11/12/2026 21:28Z em diante — em andamento:
+2º teste da conta2 (v3.86.3, candidatas até o nível do TREINADOR 1221, tolerância 10%), 11/12/2026 21:28–23:23Z, Rhyperior lv1115:
 
-| Hunt | Abates/min | XP/h treinador | Dano recebido/min |
-|---|---|---|---|
-| Hatenna | 14,1 | 120,5 mi | 23.010 |
-| Archen | 16,8 | 129,6 mi | 6.294 |
-| Fletchinder, Vanillite, Beartic | – | (rodando) | – |
+| Hunt | Abates/min | XP/h treinador | Dano recebido/min | Gold/h estimado (drops no NPC − poções) |
+|---|---|---|---|---|
+| Beartic | 12,3 | **140,4 mi** | **125.099** | 1,51 mi (poções 0,34 mi/h) |
+| **Archen** (escolhida) | 16,8 | 129,6 mi | 6.294 | 1,82 mi |
+| Fletchinder | **24,1** | 124,3 mi | 2.765 | 1,75 mi |
+| Vanillite | 20,2 | 121,6 mi | 29.842 | 1,70 mi |
+| Hatenna | 14,1 | 120,5 mi | 23.010 | 1,65 mi |
+| Minun (3º teste, 23:30–23:50Z, só ela; o teste foi parado no painel antes da Archen) | 13,8 | 115,7 mi | 3.604 | 1,83 mi (1º teste) |
 
-- A mesma hunt variou entre os testes (Hatenna 135,5 → 120,5 mi/h): diferença de < 10% entre testes diferentes não é conclusiva;
-  comparar hunts no MESMO teste.
-- A Minun (vencedora do 1º teste pelo dano) ficou de fora: a nota `htScore` a pôs em 8º. Plano: teste manual "minun, archen".
-- `vidasPorMin` saiu `null`: o máximo de HP do líder não era conhecido no início (`teamLeader()` sem lista `pokes` na hunt). Corrigir.
+- A mesma hunt varia entre testes (Hatenna 135,5 → 120,5; Minun 128,3 → 115,7 mi/h): diferença < 10% entre testes diferentes
+  não é conclusiva; comparar hunts no MESMO teste. O dano recebido repete bem (Minun 3.718 → 3.604).
+- A Minun ficou de fora do teste automático: a nota `htScore` a pôs em 8º.
+- **Poções:** Ultimate Potion cura 3.000 HP (conferido: na Archen o estoque caiu ~2/min com ~6.300 de dano/min). Beartic =
+  ~42 por minuto, ~60 mil/dia, ~8 mi de gold/dia — o estoque de 1.770 dura ~42 min. XP a mais não paga.
+- **Gold:** o teste NÃO mede gold. Estimativa = chance × quantidade × `npcPrice` do loot da espécie de Johto (pokeId 15xxx no
+  `creatures.json`) × abates. Quase tudo vem de 1 item raro de 25.000 por hunt (Permafrost Shard, Fossil Fragment/Gale Plume, Volt
+  Capacitor, Mind Orb, Ember Core); a regra "todo drop comum" (teto 500) não os vende — ficam na mochila.
+- `vidasPorMin` saía `null` (HP do líder desconhecido no início): corrigido na v3.86.4 (lido de novo no fim de cada hunt).
+- Pendente na conta2: o refil pede Revive, que o jogo diz "não está à venda na loja" (viagem urgente toda vez que zera);
+  webhook de Alertas da conta2 responde 404 (apagado?).
+- O usuário deixou a conta2 na Fletchinder (11/12/2026 23:5xZ) para terminar os breedings.
 
 ## Time para o Nightmare (pedido do usuário em 11/12/2026, a analisar em outra sessão)
 
