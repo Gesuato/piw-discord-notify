@@ -720,8 +720,10 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `experience` cru); `johtoTier`/`orreTier` (0,667/0,8/1) ainda sem uso confirmado (o simulador usa como multiplicador dos stats do
   selvagem, opcional); selvagem da hunt tem vida ×5 e dano ×1,8; vantagem de tipo amplificada (×2→×2,5, ×4→×5,5, resistência ÷1,5);
   stat = round((base + 2×growth) × nível/100 × Qualidade^exp); XP total p/ nível L = round(50/3 × (L³ − 6L² + 17L − 12)). Respawn e
-  cadência do líder NÃO são publicados: o app se calibra colando o log (`golpes`). Em 11/12/2026 todo líder das contas 1–2 mata em
-  1 golpe em Johto, então o ranking = selvagens na tela × XP por abate.
+  cadência do líder NÃO são publicados: o app se calibra colando o log (`golpes`). ERRADO no app da v3.85.0 (provado pelo log em
+  11/12/2026): vida do selvagem pela fórmula (~20× menor que a real), `range[4]` como nº de selvagens, recarga do catálogo e "mata em
+  1 golpe". **Antes de recomendar hunt ou Pokémon para o time, ler `docs/combate-e-xp.md`** (fatos confirmados × hipóteses, medições
+  reais por hunt, regras práticas e a lista de erros já cometidos). v3.85.1: log `time` traz `quality`/`ivTotal`/`stats` do time.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10
   Johto), tudo por REST — `GET /api/game/gyms` (`details[].owned/cooldownMs/bonus.state/npcTeam`, `badges/total`, `badgePerk` = +1% XP
@@ -885,6 +887,7 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   config e o log de cada painel com os webhooks redigidos. Não tente ler os arquivos "por texto": os
   `.ldb` são comprimidos e o JSON aparece picado. Ao usar, NUNCA copiar a URL do webhook para a
   conversa ou para arquivos do repo.
+- Combate, XP e escolha de hunt/time (medido no log × hipótese): `docs/combate-e-xp.md`. Ler ANTES de recomendar hunt ou Pokémon.
 - Referência de TODAS as mensagens do WebSocket (cliente→servidor e servidor→cliente) levantadas do
   bundle do jogo, com o passo a passo para refazer: `docs/mensagens-do-jogo.md`. Consultar antes de
   planejar feature nova; formatos só valem como confirmados depois de vistos no log.
