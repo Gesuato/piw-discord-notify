@@ -85,6 +85,13 @@ function migrate(cfg) {
         const mark = state.calls.find(c => c.url === '/api/game/shop/sell');
         assert(mark && JSON.stringify(mark.body.items) === JSON.stringify([{ itemId: 16, qty: 100 }]), 'na cidade, mesmo pedidos por id, só o Bug Wing vai ao Mark: ' + JSON.stringify(mark && mark.body));
         assert(r.ok && r.total === 100, 'resultado só com o Bug Wing: ' + JSON.stringify(r));
+        // v3.86.5: drops da Dungeon e chaves, por id e pelo nome, marcados e pela regra
+        const dg = [[90321, 'Dimensional Stone', 'stone'], [90322, 'Emerald', 'loot'], [90323, 'Topaz', 'loot'], [90324, 'Sapphire', 'loot'],
+            [21287, 'Bronze Dimensional Key', 'misc'], [25675, 'Crystal Dimensional Key', 'misc'], [99003, 'emerald', 'loot'], [99004, 'Saphire', 'loot'], [99005, 'Silver Dimensional Key', 'loot']];
+        for (const [id, name, category] of dg) {
+            const rr = api.sellDecision(id, { id, name, category, npcPrice: 10 }, base({ [id]: { keep: 0 } }, { sellRule: true }));
+            assert(!rr.sells && rr.locked && /trava fixa/.test(rr.why), `${name} (dungeon) nunca vende: ` + JSON.stringify(rr));
+        }
     }
     // 1b) família e módulos seguram o item acima de qualquer marcação
     {

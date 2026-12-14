@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.86.4
+// @version      3.86.5
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.86.4';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.86.5';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -1866,8 +1866,15 @@
     // v3.55.1 (pedido do usuário em 04/11/2026: "Strange Pheromone e Bronze Boss Token NUNCA podem ser vendidos automaticamente"):
     // trava FIXA, acima de qualquer marcação, regra ou lista de ids — por id (items.json de 04/11/2026: 44417 'Strange Pheromone',
     // loot 1.000.000; 70000 'Bronze Boss Token', loot raro 250.000) e também pelo NOME, caso o id mude ou o item venha só da mochila.
-    const SELL_FIXED_NEVER = { 44417: 'Strange Pheromone', 70000: 'Bronze Boss Token' };
-    const SELL_FIXED_NEVER_NAME = /pherom|feromon|boss\s*token/i;
+    // v3.86.5 (pedido do usuário em 13/12/2026): drops da Dungeon (material da Forja) e as chaves também — ids do bundle de 03/12/2026
+    // (`docs/mensagens-do-jogo.md` → "Dungeons"): Emerald 90322, Topaz 90323, Sapphire 90324, Dimensional Stone 90321; chaves Bronze
+    // 21287, Silver 21288, Golden 21289, Crystal 25675 (com ou sem o Auto Dungeon ligado).
+    const SELL_FIXED_NEVER = {
+        44417: 'Strange Pheromone', 70000: 'Bronze Boss Token',
+        90321: 'Dimensional Stone', 90322: 'Emerald', 90323: 'Topaz', 90324: 'Sapphire',
+        21287: 'Bronze Dimensional Key', 21288: 'Silver Dimensional Key', 21289: 'Golden Dimensional Key', 25675: 'Crystal Dimensional Key',
+    };
+    const SELL_FIXED_NEVER_NAME = /pherom|feromon|boss\s*token|\bemerald\b|\bsapp?hire\b|\btopaz\b|dimensional/i;
 
     let huntSlug = null;
     let itemsCatalog = null;        // Map id -> item do catálogo

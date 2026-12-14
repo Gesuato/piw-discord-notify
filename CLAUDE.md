@@ -245,7 +245,8 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   só preço 0 e cadeado do jogo bloqueiam; raro, pedra, outra categoria e nome sensível só ganham ⚠ (`sellWarning`) e podem ser
   marcados — não voltar a bloquear sem o usuário pedir. EXCEÇÃO FIXA (v3.55.1, pedido do usuário em 04/11/2026): Strange Pheromone
   (44417) e Bronze Boss Token (70000) NUNCA vendem sozinhos — `SELL_FIXED_NEVER` por id + `SELL_FIXED_NEVER_NAME` pelo nome, checado em
-  `sellFixedNever` antes de tudo em `sellHoldReason` (vence marcação, regra e lista de ids). Não tornar configurável. Teste: `node
+  `sellFixedNever` antes de tudo em `sellHoldReason` (vence marcação, regra e lista de ids). Não tornar configurável. v3.86.5 (pedido do usuário em 13/12/2026): a mesma trava vale para os drops da Dungeon (Emerald 90322, Topaz 90323,
+  Sapphire 90324, Dimensional Stone 90321) e as chaves (21287/21288/21289/25675), por id e pelo nome, com ou sem o Auto Dungeon. Teste: `node
   test/sell.test.js` (caso 1a); painel no `test/ui.smoke.js` (fase assíncrona, depois do catálogo).
 - Referências: https://github.com/edulanzarin/piwdex (`src/lib/robo/motor/sessao.ts`, cases
   `catch-result`/`pending`) e https://github.com/luishferreira/poke-standalone-scripts (`AGENTS.md`).
