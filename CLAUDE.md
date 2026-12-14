@@ -99,7 +99,10 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   venda de drops): mochila pelo frame `inventory` (`supplyOnInventory`, ausente = 0 depois do 1º frame), compra na viagem
   (tarefa `suprimentos`, `supplyCityWork`) com `POST /api/game/shop/buy { itemId, qty }` via `buyFromShop('item', ...)`
   (confirmado no bundle em 29/09/2026; bolas usam `buyFromShop('ball', ...)` com `{ ballId }`). Ids: poções 200–204,
-  Revive 205, Max Revive 206. Limite 0 = compra quando acabar. Uma viagem pedida por episódio (`supplyAttempted`).
+  Revive 205 (SAIU da loja do jogo em 14/12/2026; removido da lista na v3.87.1 — config com 205 vira Max Revive 206 DESLIGADO, sem trocar
+  sozinho para o item caro), Max Revive 206. Limite 0 = compra quando acabar. Uma viagem pedida por episódio (`supplyAttempted`).
+  v3.87.1: resposta "não está à venda na loja" = o item sai do refil por 24 h (`supplyIsUnsold`, `localStorage.pgDiscordNotifySupplyUnsold`,
+  log `refil-fora-da-loja`): antes a carona do `supplyLow` levava a conta à cidade a cada ~4 min para tentar de novo (4 contas, 14/12/2026).
 - Mercado Global (v3.53.0, aba própria 🌐 Mercado desde a v3.53.1 (`TABS` id `mercado`, badge e linha do resumo próprios), `cfg.marketEnabled`/`marketList [{ item, qty, max, cur:'GOLD'|'DIAMONDS', got }]`/`marketEveryMin`–`marketEveryMaxMin` (sorteado,
   v3.53.1)/`marketKeepGold`/`marketKeepDiamonds`; módulo `// ---- Mercado Global` entre o Refil e a Venda de drops; bundle de 03/11/2026; LISTA confirmada no log em 03/11/2026 16:50Z (conta1: id da pilha
   `st:item:59195:5000:GOLD`, `ids`, `sellers`, `category`, `belowNpc`), resposta do buy-stack ainda NÃO vista): pedido do usuário em 03/11/2026 ("comprar um certo item caso o preço seja x"; o jogo

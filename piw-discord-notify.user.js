@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.87.0
+// @version      3.87.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.87.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.87.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -43,7 +43,7 @@
         healMin: 50,            // limite; 0 = compra só quando acabar
         healQty: 200,           // quantas comprar por vez (1..10000)
         reviveBuy: false,       // v3.21.0 refil de revive, mesmo esquema
-        reviveItemId: 205,      // 205 Revive, 206 Max Revive
+        reviveItemId: 206,      // 206 Max Revive (v3.87.1: o Revive 205 saiu da loja do jogo)
         reviveMin: 10,
         reviveQty: 50,
         healJoyEnabled: false,  // v3.22.0 time caiu (líder desmaiado / mandado para a cidade): curar na Nurse Joy e voltar para a hunt
@@ -217,6 +217,9 @@
             cfg.tripEveryMin = Math.max(1, Number(cfg.sellEveryMin) || 10);
             cfg.tripEveryMaxMin = Math.max(0, Number(cfg.sellEveryMaxMin) || 15);
         }
+        // v3.87.1: o jogo tirou o Revive (205) da loja (usuário, 14/12/2026). Refil apontando para ele vira desligado, apontando
+        // para o Max Revive (206): não troca sozinho para um item 9x mais caro — o usuário liga de novo se quiser.
+        if (Number(cfg.reviveItemId) === 205) { cfg.reviveItemId = 206; cfg.reviveBuy = false; }
         delete cfg.raidReenterMax;   // v3.66.1: a Raid sempre reentra enquanto houver tempo de arena (opção removida a pedido do usuário)
         delete cfg.sellEveryMin; delete cfg.sellEveryMaxMin; delete cfg.pokeSellEveryMin; delete cfg.pokeSellEveryMaxMin;
         // Venda de Pokémon (v3.11.x): duas faixas (pokeSellTier/pokeSellIvLow/pokeSellIvHigh) viram um limite por raridade.
@@ -1124,13 +1127,12 @@
             { id: 204, name: 'Ultimate Potion', info: 'cura 3.000 HP', price: 135 },
         ],
         revive: [
-            { id: 205, name: 'Revive', info: 'revive com 50% do HP', price: 40 },
             { id: 206, name: 'Max Revive', info: 'revive com 100% do HP', price: 350 },
         ],
     };
     const SUPPLY_KINDS = [
         { key: 'heal', label: 'Poção', icon: '🧪', buy: 'healBuy', id: 'healItemId', min: 'healMin', qty: 'healQty', def: 201 },
-        { key: 'revive', label: 'Revive', icon: '💫', buy: 'reviveBuy', id: 'reviveItemId', min: 'reviveMin', qty: 'reviveQty', def: 205 },
+        { key: 'revive', label: 'Revive', icon: '💫', buy: 'reviveBuy', id: 'reviveItemId', min: 'reviveMin', qty: 'reviveQty', def: 206 },
     ];
     const SUPPLY_POLL_MS = 5 * 60 * 1000;
     const SUPPLY_AFTER_SOCKET_MS = 4000;
@@ -1140,6 +1142,18 @@
     let supplyBagReceived = false;
     let supplyBagAt = 0;
     const supplyAttempted = {};     // itemId -> true depois de pedir a viagem neste episódio
+    // v3.87.1: item que a loja respondeu "não está à venda" (o jogo tirou o Revive em 14/12/2026 e a conta ia à cidade a cada
+    // poucos minutos para tentar de novo): fica fora do refil por SUPPLY_UNSOLD_MS, avisa 1x. Por conta, fora do cfg.
+    const SUPPLY_UNSOLD_KEY = 'pgDiscordNotifySupplyUnsold';
+    const SUPPLY_UNSOLD_MS = 24 * 60 * 60 * 1000;
+    let supplyUnsold = {};          // itemId -> at
+    try { const v = JSON.parse(localStorage.getItem(SUPPLY_UNSOLD_KEY) || '{}'); if (v && typeof v === 'object') supplyUnsold = v; } catch { /* sem localStorage */ }
+    function supplyIsUnsold(id) { const at = Number(supplyUnsold[String(Number(id))]) || 0; return at > 0 && Date.now() - at < SUPPLY_UNSOLD_MS; }
+    function supplyMarkUnsold(id) {
+        supplyUnsold[String(Number(id))] = Date.now();
+        try { localStorage.setItem(SUPPLY_UNSOLD_KEY, JSON.stringify(supplyUnsold)); } catch { /* vale só nesta carga */ }
+    }
+    function supplyClearUnsold() { supplyUnsold = {}; try { localStorage.removeItem(SUPPLY_UNSOLD_KEY); } catch { /* nada */ } }
     let onSupplyChange = null;      // callback do painel
 
     function supplyItemName(id) {
@@ -1162,7 +1176,7 @@
     function supplyQty(id) { return supplyBagReceived ? (supplyBag.get(Number(id)) || 0) : null; }
     // Refis abaixo do limite agora (com a mochila já lida).
     function supplyLow(d) {
-        return supplySlots(d).map(s => Object.assign(s, { have: supplyQty(s.itemId) })).filter(s => s.have != null && s.have < s.min);
+        return supplySlots(d).map(s => Object.assign(s, { have: supplyQty(s.itemId) })).filter(s => s.have != null && s.have < s.min && !supplyIsUnsold(s.itemId));
     }
     function supplyNotify() { if (onSupplyChange) { try { onSupplyChange(); } catch { /* painel fechado */ } } }
     function requestSupplies() { if (supplyOn()) sendGame({ type: 'inv-get' }); }
@@ -1185,6 +1199,7 @@
             const have = supplyQty(s.itemId);
             if (have == null) return;                                // mochila ainda não lida
             if (have >= s.min) { supplyAttempted[s.itemId] = false; continue; }
+            if (supplyIsUnsold(s.itemId)) continue;                  // v3.87.1: a loja não vende mais
             if (supplyAttempted[s.itemId]) continue;                 // já pediu viagem neste episódio
             supplyAttempted[s.itemId] = true;
             pedir.push(`${s.name} com ${have}`);
@@ -1207,10 +1222,15 @@
         const compras = [];
         for (const s of slots) {
             const have = mochila ? (mochila.get(s.itemId) || 0) : supplyQty(s.itemId);
-            if (have == null || have >= s.min) continue;
+            if (have == null || have >= s.min || supplyIsUnsold(s.itemId)) continue;
             let r;
             try { r = await buyFromShop('item', s.itemId, s.qty); }
             catch (err) { r = { ok: false, bought: 0, spent: 0, gold: null, motivo: `erro: ${err?.message || err}` }; }
+            if (!r.ok && !r.bought && /não está à venda/.test(r.motivo || '')) {   // v3.87.1: some do refil por 24 h
+                supplyMarkUnsold(s.itemId);
+                logEvent('refil-fora-da-loja', { itemId: s.itemId, name: s.name, horas: SUPPLY_UNSOLD_MS / 3600000 });
+                r.motivo = `${r.motivo} — parei de tentar por 24 h; escolha outro item na aba Compras`;
+            }
             compras.push({ key: s.key, itemId: s.itemId, name: r.name || s.name, have, min: s.min, pedido: s.qty, comprado: r.bought, gasto: r.spent, gold: r.gold, ok: r.ok, motivo: r.motivo });
         }
         logEvent('refil', { pelaRest: Boolean(mochila), compras });

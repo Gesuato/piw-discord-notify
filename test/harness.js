@@ -552,10 +552,11 @@ function loadSupplyModule(cfg, init) {
     const a = src.indexOf(S_START), b = src.indexOf(S_END);
     if (a < 0 || b < 0) throw new Error('marcadores do módulo de refil não encontrados no script');
     const mod = src.slice(a, b);
-    const state = { sent: [], hooks: [], logs: [], trips: [], buys: [], calls: [] };
+    const state = { sent: [], hooks: [], logs: [], trips: [], buys: [], calls: [], store: Object.assign({}, init.store || {}) };
     const ctx = {
         cfg,
         BUY_MAX_QTY: 10000,
+        localStorage: { getItem: (k) => (k in state.store ? state.store[k] : null), setItem: (k, v) => { state.store[k] = String(v); }, removeItem: (k) => { delete state.store[k]; } },
         sendGame: (o) => { state.sent.push(o); return true; },
         gameApi: (url, opts) => { state.calls.push({ url, opts }); return Promise.resolve().then(() => (init.api ? init.api(url, opts) : {})); },
         buyFromShop: (kind, id, qty) => { state.buys.push({ kind, id, qty }); return Promise.resolve(init.buy ? init.buy(kind, id, qty) : { ok: true, bought: qty, spent: qty * 10, gold: 5000, name: null }); },
