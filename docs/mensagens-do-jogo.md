@@ -520,7 +520,9 @@ Janela "Mercado Global" (`window.market`), só para VIP (`vipGate`); o jogo deix
   → `{ listings, total, pages }` são a aba de Pokémon.
 - `POST /api/game/market/action` com `action`:
   - `buy-stack { kind, refId, price, currency, quantity, ids }` — comprar item/bola (quantidade da pilha menos o que é meu;
-    `ids = listing.ids ?? [listing.id]`). **Usado pelo script (v3.53.0).**
+    `ids = listing.ids ?? [listing.id]`). **Usado pelo script (v3.53.0).** Resposta CONFIRMADA no log em 14/12/2026 04:06–04:08Z
+    (Fast Buy, contas 1, 2 e 4, compra de diamantes): `{ ok:true, name:'Diamonds', bought, total (gold gasto), currency:'GOLD' }` — sem saldo
+    de gold/diamonds. Anúncio de diamante: `kind:'diamonds'`, `refId: 0`, preço em GOLD (8.867.461 por diamante nessa hora).
   - `buy { id, quantity:1, price, currency }` — comprar um Pokémon.
   - `sell { kind:'item'|'ball'|'diamonds', refId, quantity, price, currency }` (taxa 2–3 %, mín. preço do NPC para item em gold) —
     **usado pela revenda em ciclo (v3.69.0)**; `price` é POR UNIDADE (bundle de 06/12/2026: a janela mostra total = quantidade × preço e

@@ -163,7 +163,8 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   (`fastBuyDiamondQty`/`fastBuyDiamondAll`/`fastBuyDiamondMax` gold por diamante) ou a linha "100 diamantes 7m gold"; anúncio `kind:'diamonds'`
   em GOLD com o refId do anúncio; diamantes vêm ANTES dos itens (servem para as linhas em diamantes na mesma ida). O comprado fica fora da
   venda e do guardar por 2 h (`fastBuyKeepsItem`). Último resultado em `localStorage.pgDiscordNotifyFastBuy` (fora do cfg). Aviso no canal
-  Compras (`postWebhook('buy')`). Logs `fastbuy-pedido`, `fastbuy-cidade`, `fastbuy-compra`, `fastbuy-erro`, `fastbuy-fim`, `fastbuy-cancelado`.
+  Compras (`postWebhook('buy')`). CONFIRMADO no log em 14/12/2026 (contas 1, 2, 4, "tudo de diamantes"): `buy-stack` responde `{ ok, name,
+  bought, total, currency }` e o anúncio de diamante tem `refId: 0`; a viagem saiu em ~10 s e parou em "chegou ao mínimo de gold". Logs `fastbuy-pedido`, `fastbuy-cidade`, `fastbuy-compra`, `fastbuy-erro`, `fastbuy-fim`, `fastbuy-cancelado`.
   Teste: `node test/fastbuy.test.js` (loader próprio: Mercado Global + Fast Buy; servidor falso de anúncios).
 - Cura na Joy (v3.22.0, aba Compras → 💊 Nurse Joy, `cfg.healJoyEnabled`, módulo `// ---- Cura na Joy` antes da Lógica
   principal; bundle em 29/09/2026, campos ainda não vistos no log): `field` traz `fainted`, `reviveInMs`, `noRevive` (time
