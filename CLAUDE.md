@@ -630,6 +630,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   manda `joy-heal` + `switchHunt(slug, 1, 'boss-volta')` 5 s depois para `from` (hunt de onde o Iniciar do painel saiu) ou `idleTarget()`;
   "Esperar na cidade" recusa. Logs `auto-boss-bloco`, `auto-boss-volta`; o aviso do fim diz "em N blocos". Caso 14 do teste (harness:
   `bossRepeat`/`bossReturnHunt` desligados por padrão, `init.idleSlug`, `state.switches`).
+  v3.86.6 (pedido do usuário em 13/12/2026: "fazendo o boss na conta, não sair para fazer a venda/compras"): `tripBossReason()` (módulo da
+  viagem) segura a viagem com o Auto Boss rodando/retomando, com o start apertado na tela e ainda sem `active` (`bossStarting`, até 2 min,
+  entra em `bossBusy`) e com a conta numa arena `*_boss` feita na mão (sem frame `auto-boss`). Boss que começa NO MEIO da viagem (o
+  Auto Boss só inicia na cidade) para as tarefas seguintes e a viagem NÃO volta para a hunt (o `enter-hunt` encerraria a sessão; o
+  `tripInHunt` sairia da arena); log `viagem-boss-no-meio`. Casos no fim do `trip.test.js` (`state.boss`, `state.onItens`) e do `boss.test.js`.
 - Raid Mundial (v3.64.0, aba própria 🌑 Raid (`TABS` id `raid`), `cfg.raidEnabled`/`raidAlerts` (v3.66.1: `raidReenterMax` REMOVIDO a pedido do usuário — sempre reentra); módulo
   `// ---- Raid Mundial` antes da Invasão Rocket; anúncio e bundle de 18/11/2026, `docs/mensagens-do-jogo.md` → "Raid Mundial"; `raid-state` CONFIRMADO no log em 19/11/2026 02:10Z (`id`,
   `startedAt`, `endsAt` 24 h depois, `participants`); os outros formatos ainda NÃO vistos no log — `raid-campos` registra as chaves): Darkrai em Cerulean, aberta/fechada pela administração (o script segue SÓ o

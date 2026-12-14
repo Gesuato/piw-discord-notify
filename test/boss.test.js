@@ -544,5 +544,16 @@ const frame = (o) => Object.assign({ type: 'auto-boss', bossKey: 'cruel', bossNa
         await state.fire(api.BOSS_RETURN_DELAY_MS);
         assert(state.switches && state.switches[0].slug === 'pidgey', 'voltou');
     }
+    // v3.86.6: start apertado na tela, ainda sem `active` = ocupado (a viagem espera) por até 2 min; parar na mão libera
+    {
+        const { api, clock } = loadBossModule({}, { huntSlug: 'cerulean' });
+        api.onOutgoing({ type: 'auto-boss-start', bossKey: 'cruel', count: 10 });
+        assert(api.busy() && /Auto Boss começando/.test(api.busyReason()), 'começando: ' + api.busyReason());
+        clock.now += 2 * 60 * 1000 + 1;
+        assert(!api.busy(), 'sem confirmação em 2 min: libera');
+        api.onOutgoing({ type: 'auto-boss-start', bossKey: 'cruel', count: 10 });
+        api.onOutgoing({ type: 'auto-boss-stop' });
+        assert(!api.busy(), 'stop na mão libera');
+    }
     console.log('boss.test.js: ok');
 })().catch(err => { console.error(err); process.exit(1); });

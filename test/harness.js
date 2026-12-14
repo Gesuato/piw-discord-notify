@@ -390,7 +390,11 @@ function loadTripModule(cfg, init) {
         watchedBallId: () => (init.ballId != null ? init.ballId : null),
         ballQty: () => (init.ballQty != null ? init.ballQty : null),
         effectiveBallsMin: () => init.ballsMin || 0,
-        runSellCycle: (manual, wanted, hunt) => { state.tasks.push(['itens', { manual, wanted, hunt }]); return Promise.resolve(init.itens || { ok: true, total: 3, ganho: 90 }); },
+        // v3.86.6: Auto Boss (`state.boss` = motivo, null = parado) e arena `*_boss`; `state.onItens` roda dentro da tarefa de itens
+        bossBusy: () => Boolean(state.boss),
+        bossBusyReason: () => state.boss || null,
+        bossIsArena: (slug) => /_boss$/.test(String(slug || '')),
+        runSellCycle: (manual, wanted, hunt) => { if (state.onItens) state.onItens(); state.tasks.push(['itens', { manual, wanted, hunt }]); return Promise.resolve(init.itens || { ok: true, total: 3, ganho: 90 }); },
         runPokeSellCycle: (manual) => { state.tasks.push(['pokes', { manual }]); return Promise.resolve(init.pokes || { ok: true, vendidos: 2, ganho: 200 }); },
         autoBuyBalls: (id, qty, min) => { state.tasks.push(['bolas', { id, qty, min }]); return Promise.resolve(init.bolas || { ok: true, bought: 100 }); },
         supplyLow: () => init.supplyLow || [],

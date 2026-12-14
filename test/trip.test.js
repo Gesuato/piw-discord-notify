@@ -218,5 +218,33 @@ const MIN = 60 * 1000;
         assert(sc.tasks.map(t => t[0]).join(',') === 'bolas,guardar', 'bolas e depois guardar: ' + sc.tasks.map(t => t[0]));
     }
 
+    // v3.86.6: boss na conta = a viagem não sai (Auto Boss do jogo, começando, ou arena *_boss feita na mão)
+    {
+        const { api, state } = loadTripModule({ tripMinGapMin: 3 }, { huntSlug: 'pidgey' });
+        state.boss = 'Auto Boss do jogo em andamento (Giant Cruel, luta 3/100)';
+        api.tripRequest('bolas', { id: 4, qty: 0, min: 1 }, 'acabou');
+        await api.tripTick();
+        assert(!state.tasks.length && !state.sent.length && state.logs.some(l => l[0] === 'viagem-espera' && /Auto Boss/.test(l[1].motivo)), 'Auto Boss rodando: espera');
+        state.boss = null;
+        await api.tripTick();
+        assert(state.tasks.map(t => t[0]).join(',') === 'bolas', 'boss acabou: a viagem sai');
+
+        const { api: b, state: sb } = loadTripModule({ tripMinGapMin: 3 }, { huntSlug: 'cruel_boss' });
+        b.tripRequest('bolas', { id: 4, qty: 0, min: 1 }, 'acabou');
+        await b.tripTick();
+        assert(!sb.tasks.length && !sb.sent.length && sb.logs.some(l => l[0] === 'viagem-espera' && /luta de boss em andamento \(cruel_boss\)/.test(l[1].motivo)), 'arena _boss na mão: espera');
+
+        // boss começou NO MEIO da viagem (na cidade): para as tarefas seguintes e não volta para a hunt (enter-hunt mataria a sessão)
+        const { api: c, state: sc } = loadTripModule({ tripMinGapMin: 3 }, { huntSlug: 'pidgey' });
+        sc.onTeleport = () => c.tripOnSetCity();
+        sc.onItens = () => { sc.boss = 'Auto Boss começando (esperando o jogo confirmar)'; };
+        c.tripRequest('itens', { wanted: [39], hunt: 'pidgey' }, 'x');
+        c.tripRequest('bolas', { id: 4, qty: 0, min: 1 }, 'acabou');
+        await c.tripTick();
+        assert(sc.tasks.map(t => t[0]).join(',') === 'itens', 'parou depois da tarefa em que o boss começou: ' + sc.tasks.map(t => t[0]));
+        assert(!sc.switches.length && c.lastTripInfo.volta === null, 'não voltou para a hunt');
+        assert(sc.logs.some(l => l[0] === 'viagem-boss-no-meio' && l[1].tarefa === 'bolas') && !c.tripRunning, 'log viagem-boss-no-meio e viagem encerrada');
+    }
+
     console.log('OK trip.test — pedidos juntos numa viagem, ida pela tela ou manual, intervalo, cidade, volta, falhas e viagem só para guardar');
 })().catch(e => { console.error(e); process.exit(1); });

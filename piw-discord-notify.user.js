@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.86.5
+// @version      3.86.6
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.86.5';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.86.6';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8041,7 +8041,11 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             tripPhase = 'na cidade';
             tripNotify();
             await tripWait(tripRnd(TRIP_WALK_MS));
+            let bossNoMeio = null;
             for (const t of tarefas) {
+                // v3.86.6: boss começou no meio da viagem (o Auto Boss só inicia na cidade): para as tarefas, não sai da arena, não volta.
+                bossNoMeio = tripBossReason();
+                if (bossNoMeio) { logEvent('viagem-boss-no-meio', { tarefa: t.key, motivo: bossNoMeio, feitas: res.map(r => r.key) }); break; }
                 // v3.36.3: a tela pode mandar `enter-hunt` NO MEIO da viagem (conta2, 12/10/2026 23:12Z: o usuário foi para a cidade na
                 // mão, a viagem começou já na cidade e 5 s depois a tela voltou para a hunt; a retirada da comida do breeding na família
                 // falhou com "não está disponível durante a hunt"). De volta na hunt = sai de novo e espera a tela chegar à cidade.
@@ -8059,7 +8063,9 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             }
             tripPhase = 'voltando';
             tripNotify();
-            await tripWait(tripRnd(TRIP_BEFORE_BACK_MS));
+            if (!bossNoMeio) await tripWait(tripRnd(TRIP_BEFORE_BACK_MS));
+            bossNoMeio = bossNoMeio || tripBossReason();
+            if (bossNoMeio) { if (volta) logEvent('viagem-boss-no-meio', { fase: 'volta', motivo: bossNoMeio, volta }); volta = null; }   // enter-hunt encerraria a sessão do boss
             if (volta && !switchHunt(volta, 1, 'viagem')) volta = null;   // v3.44.0: espera na cidade ligada: fica
         } finally {
             tripRunning = false;
@@ -8113,13 +8119,21 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     function tripBlockedReason() {
         if (tripRunning) return 'viagem em andamento';
         if (typeof healBusy === 'function' && healBusy()) return 'cura na Nurse Joy em andamento';
-        if (typeof bossBusyReason === 'function' && bossBusyReason()) return bossBusyReason();
-        if (typeof bossBusy === 'function' && bossBusy()) return 'Auto Boss em andamento';
+        const boss = tripBossReason();
+        if (boss) return boss;
         if (typeof invBusyReason === 'function' && invBusyReason()) return invBusyReason();   // v3.50.0
         if (typeof idleRunning !== 'undefined' && idleRunning) return 'volta da cidade parada em andamento';
         if (huntSwitch) return 'troca de hunt em andamento';
         if (swapPending) return 'troca de líder em andamento';
         if (awaitingDetails.length) return 'captura aguardando detalhes (até 20 s)';
+        return null;
+    }
+    // v3.86.6 (pedido do usuário em 13/12/2026: "fazendo o boss na conta, não sair para fazer a venda/compras"): Auto Boss do jogo
+    // (rodando, retomada, começando) OU a conta dentro de uma arena `*_boss` (boss feito na mão, sem frame `auto-boss`).
+    function tripBossReason() {
+        if (typeof bossBusyReason === 'function' && bossBusyReason()) return bossBusyReason();
+        if (typeof bossBusy === 'function' && bossBusy()) return 'Auto Boss em andamento';
+        if (huntSlug && typeof bossIsArena === 'function' && bossIsArena(huntSlug)) return `luta de boss em andamento (${huntSlug})`;
         return null;
     }
     let tripWaitLoggedAt = 0;
@@ -11910,11 +11924,15 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     function bossIsArena(slug) { const h = normalize(slug || ''); return Boolean(h) && /_boss$/.test(h); }
     function bossOn(d) { return (d || cfg).bossResumeEnabled !== false; }
     function bossActive() { return Boolean(bossState?.active); }
-    function bossBusy() { return bossActive() || Boolean(bossRun) || Boolean(bossRetryTimer); }
+    // v3.86.6: start apertado na tela e o servidor ainda não mandou `active` (até 2 min): a viagem não pode sair nesse meio-tempo.
+    const BOSS_STARTING_MS = 2 * 60 * 1000;
+    function bossStarting() { return Boolean(bossWanted && !bossWanted.sawActive && bossWanted.origem === 'tela' && !bossWanted.stopping && Date.now() - (bossWanted.at || 0) < BOSS_STARTING_MS); }
+    function bossBusy() { return bossActive() || Boolean(bossRun) || Boolean(bossRetryTimer) || bossStarting(); }
     function bossBusyReason() {
         if (bossActive()) return `Auto Boss do jogo em andamento (${bossState.bossName || bossState.bossKey || 'boss'}, luta ${Math.max(1, bossState.started)}/${bossState.total})`;
         if (bossRun) return `retomada do Auto Boss em andamento (${bossRun.fase})`;
         if (bossRetryTimer) return 'retomada do Auto Boss agendada';
+        if (bossStarting()) return 'Auto Boss começando (esperando o jogo confirmar)';
         return null;
     }
     function bossNotify() { if (onBossChange) { try { onBossChange(); } catch { /* painel fechado */ } } }
