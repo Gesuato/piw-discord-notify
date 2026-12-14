@@ -150,6 +150,21 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   Caso 13 do `test/market.test.js`. v3.71.0 (pedido do usuário em 04/12/2026): o preço de venda do painel é o MÍNIMO — anuncia pelo menor
   anúncio de OUTRO jogador em gold − 1 (`marketFlipListPrice`), nunca abaixo do mínimo; sem concorrente = o mínimo. Anúncio já feito não é
   remarcado (não há cancelamento no script). Log `mercado-ciclo { fase:'anuncio', preco, piso, menorOutro }`.
+- Fast Buy (v3.87.0, aba própria ⚡ Fast Buy (`TABS` id `fastbuy`), módulo `// ---- Fast Buy (v3.87.0)` logo antes da Interceptação do
+  WebSocket, fora dos recortes dos harness; pedido do usuário em 13/12/2026: "viajar para Cerulean e em seguida para o mercado e comprar o
+  que eu pedir; max price; sempre o mais barato do mercado de jogadores", + "por gold ou diamantes", "comprar diamantes com gold", "comprar
+  tudo até ficar com x mínimo" e "comprar x número de item"). SÓ pelo botão "⚡ Comprar agora" (grava SÓ esta aba: `fastBuyFormCfg()` →
+  `saveCfg`): na hunt = `tripRequest('fastbuy')` (a tarefa vai primeiro em `tripTasksFor` e `tripTick` não espera `tripMinGapMs`); fora de
+  hunt = `fastBuyCityWork()` na hora. Na cidade: `set-city cerulean`, saldos (`/api/game/shop` gold, `/api/game/diamonds`), lista do mercado
+  e `buy-stack` (mesmo POST do Mercado Global; reusa `marketResolve`/`marketBalance`/`marketBoughtFrom`) do MAIS BARATO para o mais caro, até a
+  quantidade ou o teto; relê até `FB_MAX_ROUNDS` 4 só quando um anúncio sumiu no meio. Linha: `quantidade item` (moeda padrão `fastBuyCur`,
+  sem teto), `quantidade item gold|diamantes`, `quantidade item preço gold|diamantes` (teto por unidade) e `tudo …` no lugar da quantidade
+  (`all: true`: compra até o saldo chegar ao mínimo `fastBuyKeepGold`/`fastBuyKeepDiamonds`). Diamantes com gold: bloco próprio
+  (`fastBuyDiamondQty`/`fastBuyDiamondAll`/`fastBuyDiamondMax` gold por diamante) ou a linha "100 diamantes 7m gold"; anúncio `kind:'diamonds'`
+  em GOLD com o refId do anúncio; diamantes vêm ANTES dos itens (servem para as linhas em diamantes na mesma ida). O comprado fica fora da
+  venda e do guardar por 2 h (`fastBuyKeepsItem`). Último resultado em `localStorage.pgDiscordNotifyFastBuy` (fora do cfg). Aviso no canal
+  Compras (`postWebhook('buy')`). Logs `fastbuy-pedido`, `fastbuy-cidade`, `fastbuy-compra`, `fastbuy-erro`, `fastbuy-fim`, `fastbuy-cancelado`.
+  Teste: `node test/fastbuy.test.js` (loader próprio: Mercado Global + Fast Buy; servidor falso de anúncios).
 - Cura na Joy (v3.22.0, aba Compras → 💊 Nurse Joy, `cfg.healJoyEnabled`, módulo `// ---- Cura na Joy` antes da Lógica
   principal; bundle em 29/09/2026, campos ainda não vistos no log): `field` traz `fainted`, `reviveInMs`, `noRevive` (time
   inteiro), `heroHp`; sem Revive o servidor manda `field-teleport-city` (a tela vai a Cerulean e envia `set-city`, mas NÃO

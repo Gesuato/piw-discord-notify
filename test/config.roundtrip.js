@@ -47,6 +47,9 @@ const rica = {
   guildDonateGold: 500000, guildDonateKeep: 2000000, guildTributeEnabled: true, guildTributeKeep: 5, guildAlerts: true, guildHuntEnabled: false, guildFishEnabled: false, guildFarmTribute: false, guildRegionKill: false, guildAreas: ['kanto', 'orre'], guildRouteOrder: ['fish', 'tributo', 'regiao', 'kill'], // rota da guild é excludente com a rota de treino do fixture
   // v3.33.0 (Farm por lista; desligado porque é excludente com a rota de treino do fixture; got round-trip pelo item+monstro)
   farmEnabled: false, farmList: [{ item: 'Magikarp Fin', qty: 1000, hunt: 'magikarp', got: 10 }, { item: 'Feather', qty: 200, hunt: '', got: 0 }],
+  // v3.87.0 (Fast Buy)
+  fastBuyList: [{ item: 'Rare Candy', qty: 10, max: 5000, cur: 'GOLD' }, { item: 'Fire Stone', qty: 5, max: 0, cur: 'DIAMONDS' }, { item: 'Ultra Ball', qty: 3, max: 0, cur: null }, { item: 'Great Ball', qty: 0, max: 300, cur: 'GOLD', all: true }],
+  fastBuyCur: 'DIAMONDS', fastBuyDiamondQty: 50, fastBuyDiamondMax: 7000000, fastBuyDiamondAll: true, fastBuyKeepGold: 1000000, fastBuyKeepDiamonds: 10,
   // v3.53.0 (Mercado Global; got round-trip pelo item+preço)
   marketFlipEnabled: true, marketFlipItem: 'Bronze Boss Token', marketFlipBuyMax: 1, marketFlipSellPrice: 109999999, marketFlipDiamondMax: 7000000, marketFlipKeep: 3, marketFlipBuyGold: 8000000,
   marketEnabled: true, marketList: [{ item: 'Rare Candy', qty: 100, max: 5000, cur: 'GOLD', got: 10 }, { item: 'Ultra Ball', qty: 50, max: 1200, cur: 'DIAMONDS', got: 0 }], marketEveryMin: 4, marketEveryMaxMin: 9, marketKeepGold: 250000, marketKeepDiamonds: 30, marketToFamily: false,

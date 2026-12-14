@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.86.6
+// @version      3.87.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.86.6';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.87.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -56,6 +56,13 @@
         marketEveryMaxMin: 0,   // v3.53.1 intervalo máximo; 0 ou <= mínimo = fixo; entre os dois é sorteado a cada leitura
         marketKeepGold: 0,      // gold que fica sempre na conta (não gasta abaixo disto)
         marketKeepDiamonds: 0,  // v3.53.1 diamonds que ficam sempre na conta (pedidos em diamantes)
+        fastBuyList: [],        // v3.87.0 Fast Buy: [{ item, qty, max (0 = sem teto), cur ('GOLD'|'DIAMONDS'|null = moeda padrão) }]
+        fastBuyCur: 'GOLD',     // v3.87.0 moeda padrão das linhas sem moeda: 'GOLD' (dólar do jogo) ou 'DIAMONDS'
+        fastBuyDiamondQty: 0,   // v3.87.0 diamantes a comprar com gold em cada "Comprar agora" (0 = não compra)
+        fastBuyDiamondMax: 0,   // v3.87.0 gold por diamante (0 = sem teto, o mais barato)
+        fastBuyDiamondAll: false, // v3.87.0 "tudo": compra diamantes até o gold chegar ao mínimo (fastBuyKeepGold)
+        fastBuyKeepGold: 0,     // v3.87.0 mínimo de gold que fica na conta (o Fast Buy nunca gasta abaixo; "tudo" compra até ele)
+        fastBuyKeepDiamonds: 0, // v3.87.0 diamonds que o Fast Buy nunca gasta
         marketToFamily: true,   // v3.59.0 o que o Mercado comprou vai para o depósito da família na próxima viagem à cidade (pedido do usuário em 10/11/2026)
         marketFlipEnabled: false,  // v3.69.0 revenda em ciclo: compra o item em diamonds, anuncia por gold, compra diamond com gold, repete
         marketFlipItem: '',        // nome do item do ciclo (ex.: Bronze Boss Token)
@@ -1955,6 +1962,7 @@
         if (typeof farmKeepsItem === 'function' && farmKeepsItem(id)) return 'lista de farm';           // v3.33.0
         if (typeof marketKeepsItem === 'function' && marketKeepsItem(id)) return 'pedido do Mercado Global';   // v3.53.0
         if (typeof marketFlipKeepsItem === 'function' && marketFlipKeepsItem(id)) return 'revenda em ciclo do Mercado';   // v3.69.0
+        if (typeof fastBuyKeepsItem === 'function' && fastBuyKeepsItem(id)) return 'comprado no Fast Buy (há < 2 h)';   // v3.87.0
         if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) return 'token do Auto Boss';      // v3.43.1
         if (typeof invKeepsItem === 'function' && invKeepsItem(id)) return 'Rocket Plans (invasão)';    // v3.50.0
         if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) return 'chave de Dungeon';           // v3.68.0
@@ -7599,6 +7607,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         if (typeof farmKeepsItem === 'function' && farmKeepsItem(id)) return 'lista de farm';
         if (typeof marketKeepsItem === 'function' && marketKeepsItem(id) && !(typeof marketFamilyOn === 'function' && marketFamilyOn())) return 'pedido do Mercado Global';
         if (typeof marketFlipKeepsItem === 'function' && marketFlipKeepsItem(id)) return 'revenda em ciclo do Mercado';
+        if (typeof fastBuyKeepsItem === 'function' && fastBuyKeepsItem(id)) return 'comprado no Fast Buy (há < 2 h)';   // v3.87.0
         if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) return 'token do Auto Boss (pendente/rodando ou desistiu há < 2 h)';
         if (typeof invKeepsItem === 'function' && invKeepsItem(id)) return 'Rocket Plans';
         if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) return 'chave de Dungeon';
@@ -7637,6 +7646,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         if (typeof farmKeepsItem === 'function' && farmKeepsItem(id)) return 'lista de farm';
         if (typeof marketKeepsItem === 'function' && marketKeepsItem(id) && !(typeof marketFamilyOn === 'function' && marketFamilyOn())) return 'pedido do Mercado Global';   // v3.53.0 (v3.59.0: com marketToFamily vai para a família)
         if (typeof marketFlipKeepsItem === 'function' && marketFlipKeepsItem(id)) return 'revenda em ciclo do Mercado';   // v3.69.0
+        if (typeof fastBuyKeepsItem === 'function' && fastBuyKeepsItem(id)) return 'comprado no Fast Buy (há < 2 h)';   // v3.87.0
         if (typeof bossKeepsItem === 'function' && bossKeepsItem(id)) return 'token do Auto Boss';
         if (typeof invKeepsItem === 'function' && invKeepsItem(id)) return 'Rocket Plans (o jogo não deixa guardar)';   // v3.50.0
         if (typeof dgKeepsItem === 'function' && dgKeepsItem(id)) return 'chave de Dungeon (o auto dungeon usa)';   // v3.68.0
@@ -7955,7 +7965,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     const TRIP_PHASE_PCT = { 'indo para a cidade': 15, 'na cidade': 50, 'voltando': 90 };
     function tripLastText() {
         if (!lastTripInfo) return '';
-        const nome = { itens: 'drops', pokes: 'Pokémon', bolas: 'bolas', suprimentos: 'poções/revives', cla: 'clã', guardar: 'guardar', evoluir: 'evolução', slot: 'slot machine', time: 'ler o time', breeding: 'breeding', ginasio: 'ginásios', jenny: 'Officer Jenny', profissao: 'profissão', codex: 'Codex' };
+        const nome = { itens: 'drops', pokes: 'Pokémon', bolas: 'bolas', suprimentos: 'poções/revives', cla: 'clã', guardar: 'guardar', evoluir: 'evolução', slot: 'slot machine', time: 'ler o time', breeding: 'breeding', ginasio: 'ginásios', jenny: 'Officer Jenny', profissao: 'profissão', codex: 'Codex', fastbuy: 'Fast Buy' };
         return `Última ${new Date(lastTripInfo.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}: ${lastTripInfo.tarefas.map(t => `${nome[t.key] || t.key} ${t.ok ? '✔' : '✖'}`).join(' · ')}`;
     }
     // Estado para a faixa do painel: { busy, pct, title, sub }.
@@ -8001,7 +8011,11 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             else if (key === 'ginasio') tarefas.push({ key, run: () => gymCityWork() });
             else if (key === 'jenny') tarefas.push({ key, run: () => invJennyCityWork() });   // v3.50.0: Officer Jenny (Shopping)
             else if (key === 'breeding') tarefas.push({ key, run: () => breedCityWork() });
+            else if (key === 'fastbuy') tarefas.push({ key, run: () => fastBuyCityWork() });   // v3.87.0: Fast Buy no Mercado de Cerulean
         }
+        // v3.87.0: o Fast Buy vai primeiro (é o que o usuário pediu agora; a venda da mesma viagem não deve gastar o tempo antes).
+        const iFb = tarefas.findIndex(t => t.key === 'fastbuy');
+        if (iFb > 0) tarefas.unshift(tarefas.splice(iFb, 1)[0]);
         // v3.72.0: o Codex queima ANTES de a venda de Pokémon vender os mesmos Pokémon.
         const iCodex = tarefas.findIndex(t => t.key === 'codex'), iPokes = tarefas.findIndex(t => t.key === 'pokes');
         if (iPokes >= 0 && iCodex > iPokes) tarefas.splice(iPokes, 0, tarefas.splice(iCodex, 1)[0]);
@@ -8151,7 +8165,8 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         if (bloqueio) { if (urgente) tripNoteWait(bloqueio); return; }
         const venceu = Date.now() >= tripDueAt();
         if (!urgente && !venceu) return;
-        if (urgente && !venceu && Date.now() - lastTripAt < tripMinGapMs()) { tripNoteWait(`intervalo mínimo entre viagens (${Math.max(1, Math.ceil((tripMinGapMs() - (Date.now() - lastTripAt)) / 60000))} min)`); return; }
+        // v3.87.0: o Fast Buy não espera o intervalo mínimo entre viagens.
+        if (urgente && !venceu && !tripNeeds.has('fastbuy') && Date.now() - lastTripAt < tripMinGapMs()) { tripNoteWait(`intervalo mínimo entre viagens (${Math.max(1, Math.ceil((tripMinGapMs() - (Date.now() - lastTripAt)) / 60000))} min)`); return; }
         tripNoteWait(null);
         const needs = tripAugment([...tripNeeds.entries()]);
         tripNeeds.clear();
@@ -13179,6 +13194,294 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         return { ok: true, slug, motivo, min };
     }
 
+    // ---- Fast Buy (v3.87.0): viajar a Cerulean, ir ao Mercado e comprar AGORA o que está na lista, sempre o mais barato --------
+    // Pedido do usuário em 13/12/2026: "aba de fast buy: viajar para Cerulean e em seguida para o mercado e comprar o que eu pedir
+    // pela interface do script; pode pedir um preço específico (max price) e sempre compra o item pedido mais barato do mercado de
+    // jogadores". Diferente do Mercado Global (que fica de olho num intervalo, sem sair da hunt): aqui é UMA compra sob demanda pelo
+    // botão "⚡ Comprar agora", feita na cidade.
+    // Fluxo: botão -> `tripRequest('fastbuy')` (a viagem sai no próximo tique, sem esperar o intervalo mínimo entre viagens; com a
+    // conta já fora de hunt, roda na hora) -> na cidade `fastBuyCityWork`: `set-city cerulean` (se a viagem foi a outra cidade) ->
+    // "anda até o Mercado" -> lê `GET /api/game/market?category=All` e, por item, compra os anúncios do mais barato para o mais
+    // caro (`buy-stack`, o mesmo POST do Mercado Global), até fechar a quantidade ou passar do preço máximo; relê o mercado até
+    // FB_MAX_ROUNDS vezes se alguém comprou antes -> a viagem volta para a hunt.
+    // Linha do painel: "quantidade item" (sem teto: compra pelo menor preço que houver, na moeda padrão `fastBuyCur` — gold, o
+    // "dólar do jogo", ou diamonds), "quantidade item gold|diamantes" (sem teto, moeda da linha) ou "quantidade item preço
+    // gold|diamantes" (teto por unidade, mesmo formato do Mercado Global).
+    // Diamantes com gold (pedido do usuário no mesmo dia): bloco próprio (`fastBuyDiamondQty`, `fastBuyDiamondMax` = gold por diamante,
+    // 0 = sem teto) ou a linha "100 diamantes 7m gold". Anúncio de diamante = `kind:'diamonds'` em GOLD (o mesmo que a revenda em ciclo
+    // compra), refId do próprio anúncio. Diamantes são comprados ANTES dos itens: servem para as linhas pagas em diamonds na mesma ida.
+    // Reservas `fastBuyKeepGold`/`fastBuyKeepDiamonds` = o MÍNIMO que fica na conta: nunca gasta abaixo delas. Quantidade "tudo" no
+    // lugar do número (pedido do usuário: "comprar tudo até ficar com x diamantes ou x dólares mínimo") = compra o máximo que der até
+    // o saldo chegar a esse mínimo (`all: true`; bloco de diamantes: `fastBuyDiamondAll`). O comprado fica fora da venda de drops e do
+    // guardar por FB_KEEP_MS (`fastBuyKeepsItem`) para a própria viagem não vender/guardar o que acabou de comprar.
+    // Resultado da última compra em `localStorage.pgDiscordNotifyFastBuy` (fora do cfg); aviso no canal Compras (vazio = Alertas).
+    // Logs `fastbuy-pedido`, `fastbuy-cidade`, `fastbuy-compra`, `fastbuy-erro`, `fastbuy-fim`.
+
+    const FB_CITY = 'cerulean';
+    const FB_CITY_WAIT_MS = 3000;
+    const FB_WALK_MS = [2000, 4000];          // "andar até o Mercado"
+    const FB_BETWEEN_MS = [1500, 3000];       // entre leituras do mercado
+    const FB_MAX_ROUNDS = 4;                  // leituras do mercado por compra
+    const FB_MAX_BUYS = 40;                   // POSTs de compra por botão (anúncios diferentes)
+    const FB_KEEP_MS = 2 * 60 * 60 * 1000;    // comprado fica fora da venda/guardar por 2 h
+    const FB_SHOP_URL = '/api/game/shop';     // { gold, ... } — saldo de gold fresco antes de comprar em gold
+    const FB_STORE_KEY = 'pgDiscordNotifyFastBuy';
+
+    let fbRunning = false;
+    let fbBought = {};              // refId -> at (comprado há pouco: fora da venda/guardar)
+    let fbLast = null;              // { at, fim, itens:[{ item, pedido, comprado, gasto, moeda, menor, max, erro }], gold, diamonds }
+    let onFastBuyChange = null;     // callback do painel
+    const fbWait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+    const fbRnd = (par) => par[0] + Math.floor(Math.random() * (par[1] - par[0] + 1));
+    (function fbLoad() {
+        try {
+            const v = JSON.parse(localStorage.getItem(FB_STORE_KEY) || 'null');
+            if (v && typeof v === 'object') { fbLast = v.last || null; if (v.bought && typeof v.bought === 'object') fbBought = v.bought; }
+        } catch { /* sem localStorage */ }
+    })();
+    function fbSave() { try { localStorage.setItem(FB_STORE_KEY, JSON.stringify({ last: fbLast, bought: fbBought })); } catch { /* vale só nesta carga */ } }
+    function fbNotify() { if (onFastBuyChange) { try { onFastBuyChange(); } catch { /* painel fechado */ } } }
+
+    // "10 Rare Candy" / "10 Rare Candy diamantes" / "10 Rare Candy 5k gold" -> { item, qty, max (0 = sem teto), cur } ou null.
+    const FB_ALL_RE = /^(tudo|todos|todas|max|máx|max\.|all)\s+/i;
+    function parseFastBuyLine(line) {
+        let l = String(line || '').trim();
+        if (!l) return null;
+        const all = FB_ALL_RE.test(l);
+        if (all) { const e = parseFastBuyLine(l.replace(FB_ALL_RE, '1 ')); return e ? Object.assign(e, { qty: 0, all: true }) : null; }
+        const comPreco = typeof parseMarketLine === 'function' ? parseMarketLine(l) : null;
+        if (comPreco) return { item: comPreco.item, qty: comPreco.qty, max: comPreco.max, cur: comPreco.cur };
+        const m = l.match(/^(\d+)\s*[x×]?\s+(.+?)(?:\s+(gold|diamonds|diamantes|diamante|💎))?\s*$/i);
+        if (!m) return null;
+        const qty = parseInt(m[1], 10);
+        if (!(qty > 0) || !m[2].trim()) return null;
+        return { item: m[2].trim(), qty, max: 0, cur: m[3] ? (/^gold$/i.test(m[3]) ? 'GOLD' : 'DIAMONDS') : null };   // null = moeda padrão
+    }
+    function parseFastBuyText(text) {
+        const list = [], ruins = [];
+        for (const raw of String(text || '').split(/\r?\n/)) {
+            const l = raw.trim();
+            if (!l) continue;
+            const e = parseFastBuyLine(l);
+            if (e) list.push(e); else ruins.push(l);
+        }
+        return { list, ruins };
+    }
+    function fastBuyDefaultCur(d) { d = d || cfg; return String(d.fastBuyCur || 'GOLD').toUpperCase() === 'DIAMONDS' ? 'DIAMONDS' : 'GOLD'; }
+    // Nome que significa o próprio diamante (moeda do jogo), não um item.
+    function fbIsDiamondName(name) { return /^(diamonds?|diamantes?|💎)$/.test(String(name || '').trim().toLowerCase()); }
+    function fbIsDiamond(e) { return Boolean(e?.diamonds) || fbIsDiamondName(e?.item); }
+    function fbCur(e) {
+        if (fbIsDiamond(e)) return 'GOLD';   // diamante só se compra com gold
+        const c = e?.cur ? String(e.cur).toUpperCase() : fastBuyDefaultCur();
+        return c === 'DIAMONDS' ? 'DIAMONDS' : 'GOLD';
+    }
+    function fbCurName(cur) { return cur === 'DIAMONDS' ? 'diamonds' : 'gold'; }
+    function fbMax(e) { return Math.max(0, Math.floor(Number(e?.max) || 0)); }
+    const FB_ALL_QTY = 1e9;   // "tudo": o saldo (menos o mínimo) é quem limita
+    function fbQty(e) { return e?.all ? FB_ALL_QTY : Math.max(0, Math.floor(Number(e?.qty) || 0)); }
+    function fbQtyText(n) { return n >= FB_ALL_QTY ? 'tudo' : fmtNumBR(n); }
+    function fastBuyLineText(e) {
+        const cur = e?.cur ? (String(e.cur).toUpperCase() === 'DIAMONDS' ? 'diamantes' : 'gold') : '';
+        return `${e?.all ? 'tudo' : fbQty(e)} ${e.item}${fbMax(e) ? ` ${fbMax(e)} ${cur || (fastBuyDefaultCur() === 'DIAMONDS' ? 'diamantes' : 'gold')}` : cur ? ` ${cur}` : ''}`;
+    }
+    function fastBuyList(d) { d = d || cfg; return Array.isArray(d.fastBuyList) ? d.fastBuyList.filter(e => e && e.item && fbQty(e) > 0) : []; }
+    function fastBuyDiamondQty(d) { d = d || cfg; return d.fastBuyDiamondAll ? FB_ALL_QTY : Math.max(0, Math.floor(Number(d.fastBuyDiamondQty) || 0)); }
+    function fastBuyDiamondMax(d) { d = d || cfg; return Math.max(0, Math.floor(Number(d.fastBuyDiamondMax) || 0)); }
+    // O que um "Comprar agora" compra: diamantes primeiro (bloco próprio + linhas de diamante), depois os itens na ordem da lista.
+    function fastBuyOrders(d) {
+        d = d || cfg;
+        const out = [];
+        if (fastBuyDiamondQty(d) > 0) out.push({ item: 'Diamond', qty: fastBuyDiamondQty(d), all: Boolean(d.fastBuyDiamondAll), max: fastBuyDiamondMax(d), cur: 'GOLD', diamonds: true });
+        const list = fastBuyList(d);
+        return out.concat(list.filter(fbIsDiamond), list.filter(e => !fbIsDiamond(e)));
+    }
+    function fastBuyOrderText(e) { return e.diamonds ? `${e.all ? 'tudo de' : fbQty(e)} diamantes${fbMax(e) ? ` por até ${fbMax(e)} gold cada` : ' (gold, mais barato)'}` : fastBuyLineText(e); }
+    function fbKeep(cur, d) { d = d || cfg; return Math.max(0, Math.floor(Number(cur === 'DIAMONDS' ? d.fastBuyKeepDiamonds : d.fastBuyKeepGold) || 0)); }
+    function fastBuyPending() { return typeof tripNeeds !== 'undefined' && tripNeeds.has && tripNeeds.has('fastbuy'); }
+    function fastBuyBusy() { return fbRunning || fastBuyPending(); }
+    function fastBuyKeepsItem(id) {
+        const at = fbBought[String(Number(id))];
+        return Boolean(at) && Date.now() - at < FB_KEEP_MS;
+    }
+    function fbInCity() { return !(typeof tripInHunt === 'function' && tripInHunt()) && !(typeof tripRunning !== 'undefined' && tripRunning); }
+
+    // Botão "⚡ Comprar agora".
+    function fastBuyNow() {
+        const list = fastBuyOrders();
+        if (!list.length) return Promise.resolve({ ok: false, msg: 'nada para comprar: escreva pelo menos uma linha "quantidade item" (ex.: 10 Rare Candy 5k gold) ou a quantidade de diamantes' });
+        if (fbRunning) return Promise.resolve({ ok: false, msg: 'já estou comprando' });
+        logEvent('fastbuy-pedido', { itens: list.map(fastBuyOrderText), naCidade: fbInCity() });
+        if (fbInCity()) {
+            if (typeof tripNeeds !== 'undefined' && tripNeeds.delete) tripNeeds.delete('fastbuy');
+            return fastBuyCityWork().then(r => ({ ok: r.ok, msg: r.motivo || fastBuySummary(fbLast) }));
+        }
+        tripRequest('fastbuy', null, `Fast Buy: ${list.map(fastBuyOrderText).join(', ')}`);
+        fbNotify();
+        return Promise.resolve({ ok: true, msg: 'viagem a Cerulean pedida: sai no próximo tique (até 30 s) e compra no Mercado' });
+    }
+    function fastBuyCancel() {
+        if (!fastBuyPending()) return false;
+        tripNeeds.delete('fastbuy');
+        logEvent('fastbuy-cancelado', {});
+        if (typeof tripNotify === 'function') tripNotify();
+        fbNotify();
+        return true;
+    }
+
+    // Tarefa da viagem (e do botão com a conta já na cidade).
+    async function fastBuyCityWork() {
+        const list = fastBuyOrders();
+        if (!list.length) return { ok: true, motivo: 'lista vazia' };
+        if (fbRunning) return { ok: false, motivo: 'já estou comprando' };
+        fbRunning = true;
+        fbNotify();
+        const t0 = Date.now();
+        const itens = list.map(e => ({ e, item: e.item, pedido: fbQty(e), comprado: 0, gasto: 0, moeda: fbCurName(fbCur(e)), max: fbMax(e), menor: null, erro: null }));
+        let buys = 0;
+        try {
+            logEvent('fastbuy-cidade', { para: FB_CITY, viagem: typeof tripCity === 'function' ? tripCity() : null });
+            sendGame({ type: 'set-city', slug: FB_CITY });   // viaja a Cerulean (inofensivo se já estiver lá)
+            await fbWait(FB_CITY_WAIT_MS);
+            await fbWait(fbRnd(FB_WALK_MS));                 // "anda até o Mercado"
+            if (typeof loadItemsCatalog === 'function' && (typeof itemsCatalog === 'undefined' || !itemsCatalog)) { try { await loadItemsCatalog(); } catch { /* sem catálogo: resolve pelo do mercado */ } }
+            // saldos frescos
+            if (itens.some(x => x.moeda === 'gold')) { try { const s = await gameApi(FB_SHOP_URL); marketNoteGold(s?.gold); } catch (err) { logEvent('fastbuy-erro', { fase: 'gold', erro: String(err?.message || err) }); } }
+            { try { const dj = await gameApi(MARKET_DIAMONDS_URL); marketNoteDiamonds(dj?.diamonds); } catch (err) { logEvent('fastbuy-erro', { fase: 'diamonds', erro: String(err?.message || err) }); } }
+            for (let round = 1; round <= FB_MAX_ROUNDS; round++) {
+                let data;
+                try { data = await gameApi(MARKET_URL); }
+                catch (err) {
+                    const msg = String(err?.message || err);
+                    logEvent('fastbuy-erro', { fase: 'lista', erro: msg, round });
+                    for (const x of itens) if (x.comprado < x.pedido && !x.erro) x.erro = `erro ao ler o mercado: ${msg}`;
+                    break;
+                }
+                marketNoteCatalog(data?.catalog);
+                marketNoteGold(data?.gold);
+                marketNoteDiamonds(data?.diamonds);
+                const listings = Array.isArray(data?.listings) ? data.listings : [];
+                const mine = new Map((Array.isArray(data?.mine) ? data.mine : []).map(l => [String(l?.id), Math.max(0, Math.floor(Number(l?.quantity) || 0))]));
+                let parcial = false;
+                for (const x of itens) {
+                    if (x.comprado >= x.pedido || buys >= FB_MAX_BUYS) continue;
+                    const dia = fbIsDiamond(x.e), cur = fbCur(x.e);
+                    const r = dia ? { kind: 'diamonds', refId: null, name: 'Diamond' } : marketResolve(x.e);
+                    if (!r) { x.erro = 'nome não existe no catálogo do jogo nem no do mercado (confira o nome)'; continue; }
+                    x.item = r.name;
+                    const cands = listings
+                        .filter(l => l && l.kind === r.kind && (dia || Number(l.refId) === r.refId) && String(l.currency || 'GOLD').toUpperCase() === cur && Number(l.price) > 0)
+                        .map(l => {
+                            const ids = Array.isArray(l.ids) && l.ids.length ? l.ids : [l.id];
+                            const minha = ids.reduce((a, id) => a + (mine.get(String(id)) || 0), 0);
+                            return { ids, refId: Number(l.refId) || 0, price: Math.floor(Number(l.price)), buyable: Math.max(0, Math.floor(Number(l.quantity) || 0) - minha) };
+                        })
+                        .filter(c => c.buyable > 0)
+                        .sort((a, b) => a.price - b.price);   // SEMPRE do mais barato para o mais caro
+                    if (round === 1 || x.menor == null) x.menor = cands.length ? cands[0].price : null;
+                    if (!cands.length) { if (!x.comprado) x.erro = `nenhum anúncio em ${fbCurName(cur)}`; continue; }
+                    const dentro = x.max ? cands.filter(c => c.price <= x.max) : cands;
+                    if (!dentro.length) { if (!x.comprado) x.erro = `mais barato ${fmtNumBR(cands[0].price)} ${fbCurName(cur)} (acima do máximo ${fmtNumBR(x.max)})`; continue; }
+                    x.erro = null;
+                    for (const c of dentro) {
+                        if (buys >= FB_MAX_BUYS) break;
+                        const falta = x.pedido - x.comprado;
+                        if (falta <= 0) break;
+                        let want = Math.min(falta, c.buyable);
+                        const saldo = marketBalance(cur);
+                        if (saldo != null) want = Math.min(want, Math.max(0, Math.floor((saldo - fbKeep(cur)) / c.price)));
+                        if (want <= 0 && x.e.all && x.comprado > 0) { x.erro = `chegou ao mínimo de ${fbCurName(cur)}`; break; }
+                        if (want <= 0) { x.erro = `sem ${fbCurName(cur)} (saldo ${saldo != null ? fmtNumBR(saldo) : '?'}${fbKeep(cur) ? `, reserva ${fmtNumBR(fbKeep(cur))}` : ''})`; break; }
+                        buys++;
+                        const refId = dia ? c.refId : r.refId;
+                        const body = { action: 'buy-stack', kind: r.kind, refId, price: c.price, currency: cur, quantity: want, ids: c.ids };
+                        let resp;
+                        try { resp = await gameApi(MARKET_ACTION_URL, { method: 'POST', body: JSON.stringify(body) }); }
+                        catch (err) {
+                            const msg = String(err?.message || err);
+                            logEvent('fastbuy-erro', { fase: 'compra', item: r.name, preco: c.price, qtd: want, moeda: fbCurName(cur), erro: msg });
+                            if (typeof marketHistAdd === 'function') marketHistAdd({ item: r.name, qtd: 0, pedido: want, preco: c.price, moeda: fbCurName(cur), total: 0, erro: `Fast Buy: ${msg}` });
+                            x.erro = msg;
+                            parcial = true;
+                            break;
+                        }
+                        const got = marketBoughtFrom(resp, want);
+                        if (resp && resp.gold != null) marketNoteGold(resp.gold);
+                        if (resp && resp.diamonds != null) marketNoteDiamonds(resp.diamonds);
+                        if (got > 0 && (resp == null || (cur === 'DIAMONDS' ? resp.diamonds : resp.gold) == null)) marketSpend(cur, got * c.price);
+                        if (got > 0 && dia && (resp == null || resp.diamonds == null) && marketDiamonds != null) marketDiamonds += got;   // diamante comprado entra no saldo
+                        x.comprado += got;
+                        x.gasto += got * c.price;
+                        if (got > 0 && !dia) fbBought[String(r.refId)] = Date.now();
+                        logEvent('fastbuy-compra', { item: r.name, kind: r.kind, refId, moeda: fbCurName(cur), preco: c.price, pedido: want, comprado: got, total: `${x.comprado}/${fbQtyText(x.pedido)}`, anuncios: c.ids.length, round, resposta: marketRespSummary(resp) });
+                        if (typeof marketHistAdd === 'function') marketHistAdd({ item: r.name, qtd: got, pedido: want, preco: c.price, moeda: fbCurName(cur), total: got * c.price, erro: got > 0 ? undefined : 'Fast Buy: o jogo não confirmou a compra' });
+                        if (got < want) { parcial = true; break; }   // alguém comprou antes: relê o mercado
+                    }
+                    if (x.e.all && !x.erro && x.comprado < x.pedido) {   // "tudo": por que parou
+                        const saldo = marketBalance(cur);
+                        x.erro = saldo != null && saldo - fbKeep(cur) < dentro[0].price ? `chegou ao mínimo de ${fbCurName(cur)}` : 'acabaram os anúncios dentro do preço';
+                    }
+                }
+                fbNotify();
+                // Só relê o mercado se algum anúncio sumiu no meio (alguém comprou antes); senão o que faltou não existe dentro do preço.
+                const falta = itens.some(x => x.comprado < x.pedido);
+                if (!falta || !parcial || buys >= FB_MAX_BUYS) break;
+                await fbWait(fbRnd(FB_BETWEEN_MS));
+            }
+        } finally {
+            fbRunning = false;
+            fbLast = {
+                at: t0, fim: Date.now(),
+                itens: itens.map(x => ({ item: x.item, pedido: x.pedido, all: Boolean(x.e.all), comprado: x.comprado, gasto: x.gasto, moeda: x.moeda, menor: x.menor, max: x.max, erro: x.comprado >= x.pedido ? null : x.erro })),
+                gold: marketGold, diamonds: marketDiamonds,
+            };
+            fbSave();
+            logEvent('fastbuy-fim', { itens: fbLast.itens.map(x => `${x.item}: ${x.comprado}/${fbQtyText(x.pedido)}${x.gasto ? ` por ${x.gasto} ${x.moeda}` : ''}${x.erro ? ` (${x.erro})` : ''}`), gold: fbLast.gold, diamonds: fbLast.diamonds, seg: Math.round((fbLast.fim - t0) / 1000) });
+            fastBuyAlert(fbLast);
+            fbNotify();
+        }
+        const ok = fbLast.itens.every(x => x.comprado >= x.pedido || (x.all && x.comprado > 0));
+        const algum = fbLast.itens.some(x => x.comprado > 0);
+        return { ok: ok || algum, motivo: ok ? null : fastBuySummary(fbLast), itens: fbLast.itens };
+    }
+
+    function fastBuySummary(r) {
+        if (!r || !Array.isArray(r.itens)) return 'nenhuma compra ainda';
+        return r.itens.map(x => x.comprado
+            ? `${fmtNumBR(x.comprado)}${x.all ? '' : `/${fmtNumBR(x.pedido)}`} ${x.item} por ${fmtNumBR(x.gasto)} ${x.moeda}${x.comprado < x.pedido && x.erro ? ` (${x.erro})` : ''}`
+            : `${x.item}: nada (${x.erro || 'não comprado'})`).join(' · ');
+    }
+    function fastBuyAlert(r) {
+        if (!r || !r.itens.length) return;
+        const who = playerName();
+        const mention = cfg.mentionUserId ? `<@${cfg.mentionUserId}> ` : '';
+        const ok = r.itens.filter(x => x.comprado > 0);
+        const linhas = r.itens.map(x => x.comprado
+            ? `${x.item}: ${fmtNumBR(x.comprado)}${x.all ? ' (tudo)' : `/${fmtNumBR(x.pedido)}`} por ${fmtNumBR(x.gasto)} ${x.moeda} (média ${fmtNumBR(Math.round(x.gasto / x.comprado))}/un.)${x.comprado < x.pedido && x.erro ? ` · ${x.erro}` : ''}`
+            : `${x.item}: nada comprado · ${x.erro || 'sem anúncio dentro do preço'}`);
+        postWebhook('buy', {
+            content: `${mention}${ok.length ? '⚡' : '⚠️'} ${who ? `**${who}**` : 'Sua conta'} ${ok.length ? `comprou no Fast Buy ${ok.map(x => `**${fmtNumBR(x.comprado)} ${x.item}**`).join(' e ')}` : 'não comprou nada no Fast Buy'}`,
+            username: 'Poke Idle World',
+            embeds: [{
+                title: ok.length ? 'Fast Buy: compra no Mercado (Cerulean)' : 'Fast Buy: nada comprado',
+                description: (who ? `Conta: ${who}\n` : '') + linhas.join('\n') + (r.gold != null ? `\nGold agora: ${fmtNumBR(r.gold)}` : '') + (r.diamonds != null ? `\nDiamonds agora: ${fmtNumBR(r.diamonds)}` : '') + `\nEm ${new Date().toLocaleString('pt-BR')}`,
+                color: ok.length ? 0x57f287 : 0xed4245,
+            }],
+        }, { evento: ok.length ? 'fastbuy-compra' : 'fastbuy-falhou', itens: r.itens.map(x => x.item) });
+    }
+    // Linha de status do painel.
+    function fastBuyStatus() {
+        if (fbRunning) return '⚡ Comprando no Mercado de Cerulean…';
+        if (fastBuyPending()) {
+            if (typeof tripRunning !== 'undefined' && tripRunning) return '🧭 Viagem à cidade em andamento; o Fast Buy vai junto';
+            return `🧭 Viagem a Cerulean pedida${typeof tripWaitReason !== 'undefined' && tripWaitReason ? `, esperando: ${tripWaitReason}` : ' (sai em até 30 s)'}`;
+        }
+        if (!fbLast) return 'Nenhuma compra ainda. Escreva a lista e aperte "⚡ Comprar agora".';
+        const hora = new Date(fbLast.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        return `Última compra ${hora}`;
+    }
+    function fastBuyLast() { return fbLast; }
+
     // ---- Interceptação do WebSocket (mesmo estilo do PIW-QOL) -------
     //
     // O PokeGrid injeta os userscripts no dom-ready, ou seja, o jogo pode
@@ -13440,6 +13743,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         { id: 'bolas', icon: '🛒', label: 'Compras' },
         { id: 'venda', icon: '💰', label: 'Venda' },
         { id: 'mercado', icon: '🌐', label: 'Mercado' },   // v3.53.1: Mercado Global em aba própria
+        { id: 'fastbuy', icon: '⚡', label: 'Fast Buy' },   // v3.87.0: compra na hora no Mercado de Cerulean
         { id: 'treino', icon: '⚔', label: 'Treino' },
         { id: 'profissao', icon: '📖', label: 'Profissão' },
         { id: 'breeding', icon: '🥚', label: 'Breeding' },
@@ -13478,6 +13782,10 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
                 if (!d.marketEnabled && !d.marketFlipEnabled) return 'off';
                 if ((d.marketEnabled && !marketList(d).length) || (d.marketFlipEnabled && !marketFlipReady(d)) || !(temAlertas || (d.webhookBuy || '').trim())) return 'warn';   // v3.69.0: revenda sem preço   // ligado sem pedido, ou sem canal para o aviso da compra
                 return 'on';
+            }
+            case 'fastbuy': {   // v3.87.0
+                if (typeof fastBuyBusy === 'function' && fastBuyBusy()) return 'on';
+                return 'off';   // não é um módulo ligado: só o botão "Comprar agora"
             }
             case 'treino': {
                 const nivel = d.routeEnabled || (Number(d.levelAlertAt) || 0) > 0;
@@ -13545,6 +13853,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             `Venda: ${[d.sellEnabled ? (d.sellRule ? `drops comuns até ${sellRuleMaxPrice(d) ? `${fmtNum(sellRuleMaxPrice(d))} gold` : 'qualquer preço'}${Object.keys(d.sellItems || {}).length ? ` + ${Object.keys(d.sellItems || {}).length} marcados` : ''}` : `${Object.keys(d.sellItems || {}).length} drops marcados`) : '', d.pokeSellEnabled ? `Pokémon (${TIERS.filter(t => pokeSellLimit(d, t.key) > 0).length} raridades${pokeSellKeepQ(d) ? `, guarda ≥ ${pokeSellKeepQ(d)}` : ''})` : '', depositWanted(d) ? 'guardar' : ''].filter(Boolean).join(' + ') || 'desligada'} · viagem ${d.tripEveryMin}${d.tripEveryMaxMin > d.tripEveryMin ? `–${d.tripEveryMaxMin}` : ''} min`,
             `Codex: ${codexOn(d) ? `queima ${codexSpecies(d).length ? codexSpecies(d).join(', ') : 'todas as espécies'} até ${CODEX_LEVEL_NAMES[codexGoal(d)]}${codexMaxQ(d) ? `, qualidade < ${codexMaxQ(d)}` : ''}` : 'desligado'}`,
             `Mercado: ${d.marketEnabled ? (marketList(d).length ? `${marketList(d).filter(marketEntryDone).length}/${marketList(d).length} pedidos, a cada ${marketEveryRange(d).min}${marketEveryRange(d).max > marketEveryRange(d).min ? `–${marketEveryRange(d).max}` : ''} min${marketKeepGold(d) ? `, reserva ${marketKeepGold(d).toLocaleString('pt-BR')} gold` : ''}${marketKeepDiamonds(d) ? `, reserva ${marketKeepDiamonds(d)} diamonds` : ''}${d.marketToFamily ? ', comprado → família' : ''}` : 'sem pedido') : 'desligado'}${d.marketFlipEnabled ? ` · revenda ${marketFlipReady(d) ? `de ${d.marketFlipItem}` : 'incompleta'}` : ''}`,
+            (fastBuyList(d).length || fastBuyDiamondQty(d)) ? `Fast Buy: ${fastBuyOrders(d).length} pedido(s) pelo botão, padrão ${fastBuyDefaultCur(d) === 'DIAMONDS' ? 'diamantes' : 'gold'}` : '',
             `Treino: ${[d.routeEnabled && rota.length ? (st >= rota.length ? 'rota concluída' : `rota${cfg.routeName ? ` "${cfg.routeName}"` : ''} ${st + 1}/${rota.length}`) : ((Number(d.levelAlertAt) || 0) ? `nível ${d.levelAlertAt}${d.levelSwap ? ' + troca' : ''}` : ''), d.dailyEnabled ? (d.dailyAuto ? `daily sozinha (${dailyAreas(d).join('+')})` : 'daily') : '', d.giftEnabled ? 'gift' : '', d.evolveEnabled ? 'evolução' : '', d.slotEnabled ? 'slot machine' : ''].filter(Boolean).join(' + ') || 'desligado'}`,
             `Profissão: ${[d.catchRouteEnabled ? `rota de captura (${(Array.isArray(d.catchRouteAreas) && d.catchRouteAreas.length ? d.catchRouteAreas : ['kanto']).join('+')}${Number(d.catchRouteMaxLevel) ? ` até lv ${d.catchRouteMaxLevel}` : ''}${d.catchRouteAuto ? ', bola auto' : ''})` : '', d.clanEnabled ? `clã ${clanName(d.clanKey)}${d.clanRoute ? ' + caça' : ''}` : '', profOn(d) ? `profissão ${[d.profRankupEnabled ? 'rank up' : '', d.profRoute ? 'caça' : ''].filter(Boolean).join(' + ')}` : ''].filter(Boolean).join(' + ') || 'desligada'}`,
             `Breeding: ${d.breedEnabled ? `${breedActiveLines(d).length} ${breedActiveLines(d).length === 1 ? 'linhagem' : 'linhagens'}${d.breedDouble ? ' + dobrar' : ''}${d.breedFoodBreed ? ' + cria comida' : ''}` : 'desligado'}`,
@@ -14052,6 +14361,30 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <div class="dn-status col"><div id="pg-dn-dg-status"></div><div id="pg-dn-dg-keys" class="dn-hint"></div><div id="pg-dn-dg-last" class="dn-hint"></div></div>
                     </div>
                 </section>
+                <section class="dn-pane" data-pane="fastbuy" hidden>
+                    <div class="dn-section">
+                        <h3>⚡ Fast Buy: comprar agora no Mercado de Cerulean</h3>
+                        <div class="dn-inline">Pagar com (linhas sem moeda) <select id="pg-dn-fb-cur" class="dn-select"><option value="GOLD">💰 Gold (dólar do jogo)</option><option value="DIAMONDS">💎 Diamantes</option></select></div>
+                        <textarea id="pg-dn-fb-list" class="dn-textarea" rows="5" placeholder="10 Rare Candy&#10;10 Rare Candy 5k gold&#10;tudo Ultra Ball 300 gold&#10;5 Fire Stone 40 diamantes&#10;1 Bronze Boss Token diamantes" spellcheck="false"></textarea>
+                        <ol class="dn-route" id="pg-dn-fb-items"></ol>
+                    </div>
+                    <div class="dn-section">
+                        <h3>💎 Comprar diamantes com gold</h3>
+                        <label class="dn-toggle"><input id="pg-dn-fb-dia-all" type="checkbox"><span class="sw"></span>Comprar TUDO que der, até o gold chegar ao mínimo da Reserva abaixo</label>
+                        <div class="dn-inline">Comprar <input id="pg-dn-fb-dia-qty" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="0"> diamantes por até <input id="pg-dn-fb-dia-max" class="dn-input dn-input--sm" type="number" min="0" step="1000" placeholder="0"> gold cada (0 = o mais barato, sem teto)</div>
+                        <p class="dn-help">Os diamantes são comprados ANTES dos itens: já servem para as linhas pagas em diamantes na mesma ida. Também vale a linha <b>100 diamantes 7m gold</b> na lista acima. Quantidade 0 = não compra diamantes.</p>
+                    </div>
+                    <div class="dn-section">
+                        <h3>🔒 Mínimo na conta</h3>
+                        <div class="dn-inline">Parar quando a conta ficar com <input id="pg-dn-fb-keep" class="dn-input dn-input--sm" type="number" min="0" step="1000" placeholder="0"> gold e <input id="pg-dn-fb-keep-dia" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="0"> diamonds (nunca gasta abaixo disto)</div>
+                        <div class="dn-status col"><div id="pg-dn-fb-status"></div><ol class="dn-route" id="pg-dn-fb-last"></ol></div>
+                        <div class="dn-actions">
+                            <button type="button" class="dn-btn dn-btn--primary dn-btn--sm" id="pg-dn-fb-now" title="Grava esta aba, viaja a Cerulean, vai ao Mercado e compra o mais barato de cada linha. Volta para a hunt no fim.">⚡ Comprar agora</button>
+                            <button type="button" class="dn-btn dn-btn--ghost dn-btn--sm" id="pg-dn-fb-cancel" title="Cancela a viagem pedida, se ela ainda não saiu.">Cancelar</button>
+                        </div>
+                        <p class="dn-help">Uma linha por item: <b>quantidade item</b> (compra pelo menor preço, na moeda escolhida acima), <b>quantidade item gold</b> / <b>quantidade item diamantes</b> (escolhe a moeda da linha) ou <b>quantidade item preço gold|diamantes</b> (preço MÁXIMO por unidade; 5.000, 5k e 1,5m valem). No lugar da quantidade, <b>tudo</b> compra o máximo que der até a conta ficar com o mínimo de gold/diamantes de "Mínimo na conta" (ex.: <b>tudo Ultra Ball 300 gold</b>; sem preço máximo, gasta até o mínimo no que estiver anunciado). O botão grava só esta aba e: sai da hunt, viaja a Cerulean, vai ao Mercado e compra os anúncios de outros jogadores SEMPRE do mais barato para o mais caro, até fechar a quantidade ou passar do preço máximo; depois volta para a hunt. Com a conta já na cidade, compra na hora. O comprado fica fora da venda e do guardar por 2 h. Aviso no canal Compras (vazio = Alertas).</p>
+                    </div>
+                </section>
                 <section class="dn-pane" data-pane="boss" hidden>
                     <div class="dn-section">
                         <h3>👹 Iniciar o Auto Boss</h3>
@@ -14139,7 +14472,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             if (!TABS.some(t => t.id === name)) name = 'avisos';
             for (const t of panel.querySelectorAll('.dn-tab')) t.setAttribute('aria-selected', String(t.dataset.tab === name));
             for (const p of panel.querySelectorAll('.dn-pane')) p.hidden = p.dataset.pane !== name;
-            if (name === 'bolas' || name === 'venda') { // a faixa da viagem é um elemento só: vai para a aba ativa
+            if (name === 'bolas' || name === 'venda' || name === 'fastbuy') { // a faixa da viagem é um elemento só: vai para a aba ativa
                 const pane = panel.querySelector(`.dn-pane[data-pane="${name}"]`);
                 const trip = $('#pg-dn-trip');
                 if (trip && pane.firstElementChild !== trip) pane.insertBefore(trip, pane.firstElementChild);
@@ -14345,6 +14678,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 marketKeepGold: Math.max(0, parseInt($('#pg-dn-market-keep').value, 10) || 0),
                 marketKeepDiamonds: Math.max(0, parseInt($('#pg-dn-market-keep-dia').value, 10) || 0),
                 marketToFamily: $('#pg-dn-market-family').checked,   // v3.59.0
+                ...fastBuyFormCfg(),   // v3.87.0
                 marketFlipEnabled: $('#pg-dn-flip').checked,   // v3.69.0
                 marketFlipItem: $('#pg-dn-flip-item').value.trim(),
                 marketFlipBuyMax: Math.max(0, parseInt($('#pg-dn-flip-buy').value, 10) || 0),
@@ -14500,6 +14834,49 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         };
         $('#pg-dn-market-reset').onclick = () => { marketReset(); renderMarket(); flash('✔ Comprado zerado: os pedidos do mercado começam do zero.', 'ok', 4000); };
         $('#pg-dn-market-hist-clear').onclick = () => { marketHistClear(); renderMarket(); flash('✔ Últimas compras apagadas.', 'ok', 3000); };
+
+        // ---- Fast Buy (v3.87.0) ----
+        function fastBuyFormCfg() {
+            return {
+                fastBuyCur: $('#pg-dn-fb-cur').value === 'DIAMONDS' ? 'DIAMONDS' : 'GOLD',
+                fastBuyList: parseFastBuyText($('#pg-dn-fb-list').value).list,
+                fastBuyDiamondQty: Math.max(0, parseInt($('#pg-dn-fb-dia-qty').value, 10) || 0),
+                fastBuyDiamondAll: $('#pg-dn-fb-dia-all').checked,
+                fastBuyDiamondMax: Math.max(0, marketParsePrice($('#pg-dn-fb-dia-max').value) || parseInt($('#pg-dn-fb-dia-max').value, 10) || 0),
+                fastBuyKeepGold: Math.max(0, parseInt($('#pg-dn-fb-keep').value, 10) || 0),
+                fastBuyKeepDiamonds: Math.max(0, parseInt($('#pg-dn-fb-keep-dia').value, 10) || 0),
+            };
+        }
+        function renderFastBuy() {
+            const f = fastBuyFormCfg();
+            const padrao = f.fastBuyCur === 'DIAMONDS' ? 'diamantes' : 'gold';
+            const lines = $('#pg-dn-fb-list').value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            $('#pg-dn-fb-items').innerHTML = lines.map(l => {
+                const e = parseFastBuyLine(l);
+                if (!e) return `<li class="bad"><span class="m">✖</span><span>${escHtml(l)}</span><span class="hint">use "quantidade item", "quantidade item gold|diamantes" ou "quantidade item preço gold|diamantes"</span></li>`;
+                const dia = fbIsDiamondName(e.item);
+                const moeda = dia ? 'gold' : e.cur ? (e.cur === 'DIAMONDS' ? 'diamantes' : 'gold') : `${padrao} (padrão)`;
+                return `<li class="cur"><span class="m">▶</span><span>${e.all ? 'tudo de' : fmtNum(e.qty)} ${escHtml(dia ? 'diamantes' : e.item)}</span><span class="hint">${escHtml(`paga em ${moeda} · ${e.max ? `até ${fmtNum(e.max)} por unidade` : 'o mais barato, sem teto'}${e.all ? ' · até sobrar o mínimo' : ''}`)}</span></li>`;
+            }).join('');
+            $('#pg-dn-fb-status').textContent = fastBuyStatus();
+            const r = fastBuyLast();
+            $('#pg-dn-fb-last').innerHTML = r && Array.isArray(r.itens) ? r.itens.map(x => x.comprado > 0
+                ? `<li class="done"><span class="m">✔</span><span>${fmtNum(x.comprado)}${x.all ? '' : `/${fmtNum(x.pedido)}`} ${escHtml(x.item)} por ${fmtNum(x.gasto)} ${escHtml(x.moeda)}</span><span class="hint">${escHtml(`média ${fmtNum(Math.round(x.gasto / x.comprado))}/un.${x.comprado < x.pedido && x.erro ? ` · ${x.erro}` : ''}`)}</span></li>`
+                : `<li class="bad"><span class="m">✖</span><span>${x.all ? 'tudo de' : fmtNum(x.pedido)} ${escHtml(x.item)}</span><span class="hint">${escHtml(x.erro || 'não comprado')}</span></li>`).join('') : '';
+            $('#pg-dn-fb-cancel').disabled = !fastBuyPending();
+        }
+        onFastBuyChange = () => { if (!panel.hidden) { renderFastBuy(); renderState(); } };
+        for (const id of ['#pg-dn-fb-list', '#pg-dn-fb-cur', '#pg-dn-fb-dia-qty', '#pg-dn-fb-dia-all']) $(id).addEventListener('input', () => renderFastBuy());
+        $('#pg-dn-fb-now').onclick = () => {
+            const ruins = parseFastBuyText($('#pg-dn-fb-list').value).ruins;
+            if (ruins.length) { flash(`⚠ Fast Buy: ${ruins.length} linha(s) inválida(s): ${ruins.slice(0, 3).join(' | ')}`, 'warn'); return; }
+            Object.assign(cfg, fastBuyFormCfg());   // grava SÓ esta aba (o resto do formulário segue como está)
+            saveCfg(cfg);
+            flash('⚡ Fast Buy: pedindo a compra…', 'info', 60000);
+            fastBuyNow().then(r => { flash(`${r.ok ? '⚡' : '⚠'} Fast Buy: ${r.msg}`, r.ok ? 'ok' : 'warn', 15000); renderFastBuy(); renderTrip(); }).catch(e => flash(`⚠ Fast Buy: ${e?.message || e}`, 'error'));
+            renderFastBuy(); renderTrip();
+        };
+        $('#pg-dn-fb-cancel').onclick = () => { flash(fastBuyCancel() ? '✔ Fast Buy cancelado (a viagem não saiu).' : 'Nada para cancelar (a compra já começou ou não foi pedida).', 'info', 4000); renderFastBuy(); renderTrip(); };
 
         // ---- Venda: a mochila inteira (v3.55.0) ----
         // Rascunho `sellDraft` = marcados (`items`) e exceções (`never`) enquanto o usuário mexe, independente do que está visível
@@ -15344,7 +15721,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             if (dirty) $('#pg-dn-save').click();
             const needs = tripAugment([]);
             if (!needs.length) { flash('⚠ Nada para levar: nenhum drop marcado nesta hunt, nenhum Pokémon nas regras e bolas, poções e revives acima do limite.', 'warn'); return; }
-            const nome = { itens: 'drops', pokes: 'Pokémon', bolas: 'bolas', suprimentos: 'poções/revives', cla: 'clã', guardar: 'guardar', evoluir: 'evolução', slot: 'slot machine', time: 'ler o time', breeding: 'breeding', ginasio: 'ginásios', jenny: 'Officer Jenny', profissao: 'profissão', codex: 'Codex' };
+            const nome = { itens: 'drops', pokes: 'Pokémon', bolas: 'bolas', suprimentos: 'poções/revives', cla: 'clã', guardar: 'guardar', evoluir: 'evolução', slot: 'slot machine', time: 'ler o time', breeding: 'breeding', ginasio: 'ginásios', jenny: 'Officer Jenny', profissao: 'profissão', codex: 'Codex', fastbuy: 'Fast Buy' };
             flash(`🏙 Indo à cidade: ${needs.map(n => nome[n[0]]).join(', ')}…`, 'info', 90000);
             tripNeeds.clear();
             cityTrip('manual: ' + needs.map(n => n[0]).join('+'), tripTasksFor(needs)).then(r => {
@@ -15356,6 +15733,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                     if (t.key === 'bolas') return `bolas ${t.ok ? `✔ ${x.bought ?? ''}` : `✖ ${t.motivo || ''}`}`;
                     if (t.key === 'codex') return `Codex ${t.ok ? `✔ ${x.queimados ?? 0} queimados${x.subiu ? `, ${x.subiu} página(s) subiram` : ''}` : `✖ ${t.motivo || ''}`}`;
                     if (t.key === 'evoluir') return `evolução ${t.ok ? `✔ ${x.feitos ?? ''}` : `✖ ${t.motivo || ''}`}`;
+                    if (t.key === 'fastbuy') return `Fast Buy ${t.ok ? '✔' : '✖'} ${fastBuySummary(fastBuyLast())}`;
                     if (t.key === 'ginasio') return `ginásios ${t.ok ? `✔ ${x.vitorias ?? 0} vit., ${x.derrotas ?? 0} der., ${x.bonus ?? 0} bônus` : `✖ ${t.motivo || ''}`}`;
                     return `${nome[t.key] || t.key} ${t.ok ? '✔' : `✖ ${t.motivo || ''}`}`;
                 }).join(' · ');
@@ -15425,7 +15803,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // ---- preencher e redesenhar tudo ----
         function renderLive() {
-            renderChannels(); renderQuality(); renderBalls(); renderSupply(); renderHeal(); renderIdle(); renderMarket(); renderHold(); renderSellCount(); renderPokeSell(); renderCodex(); renderRoute(); renderDaily(); renderGift(); renderEvolve(); renderSlot(); renderBoss(); renderInv(); renderRaid(); renderDungeon(); renderBreed(); renderGuild(); renderFarm(); renderCatch(); renderClan(); renderDeposit(); renderTrip(); renderState();
+            renderChannels(); renderQuality(); renderBalls(); renderSupply(); renderHeal(); renderIdle(); renderMarket(); renderFastBuy(); renderHold(); renderSellCount(); renderPokeSell(); renderCodex(); renderRoute(); renderDaily(); renderGift(); renderEvolve(); renderSlot(); renderBoss(); renderInv(); renderRaid(); renderDungeon(); renderBreed(); renderGuild(); renderFarm(); renderCatch(); renderClan(); renderDeposit(); renderTrip(); renderState();
         }
         function fill() {
             $('#pg-dn-hook').value = cfg.webhookUrl;
@@ -15466,6 +15844,13 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-market-keep').value = Number(cfg.marketKeepGold) || 0;
             $('#pg-dn-market-keep-dia').value = Number(cfg.marketKeepDiamonds) || 0;
             $('#pg-dn-market-family').checked = cfg.marketToFamily !== false;   // v3.59.0
+            $('#pg-dn-fb-cur').value = fastBuyDefaultCur(cfg);   // v3.87.0
+            $('#pg-dn-fb-list').value = fastBuyList(cfg).map(fastBuyLineText).join('\n');
+            $('#pg-dn-fb-dia-qty').value = Math.max(0, Math.floor(Number(cfg.fastBuyDiamondQty) || 0));
+            $('#pg-dn-fb-dia-all').checked = Boolean(cfg.fastBuyDiamondAll);
+            $('#pg-dn-fb-dia-max').value = fastBuyDiamondMax(cfg);
+            $('#pg-dn-fb-keep').value = Number(cfg.fastBuyKeepGold) || 0;
+            $('#pg-dn-fb-keep-dia').value = Number(cfg.fastBuyKeepDiamonds) || 0;
             $('#pg-dn-flip').checked = Boolean(cfg.marketFlipEnabled);   // v3.69.0
             $('#pg-dn-flip-item').value = cfg.marketFlipItem || '';
             $('#pg-dn-flip-buy').value = Number(cfg.marketFlipBuyMax) || '';

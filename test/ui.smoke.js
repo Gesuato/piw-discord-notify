@@ -63,6 +63,16 @@ setTimeout(() => {
         log('team=' + $('#pg-dn-team').textContent);
         log('daily=' + $('#pg-dn-daily-status').textContent + ' | claimPadrao=' + $('#pg-dn-daily-claim').checked + ' | regioes=' + [...panel.querySelectorAll('.pg-dn-daily-area:checked')].map(c => c.value));
         if ([...panel.querySelectorAll('.pg-dn-daily-area:checked')].map(c => c.value).join('+') !== 'kanto+outland') throw new Error('regiões padrão da daily deviam ser kanto+outland');
+        // v3.87.0: Fast Buy — escreve a lista, aperta "Comprar agora" (na cidade compra na hora; na hunt pede viagem); só esta aba é gravada
+        panel.querySelector('.dn-tab[data-tab=fastbuy]').click();
+        $('#pg-dn-fb-list').value = '10 Rare Candy 5k gold\ntudo Ultra Ball diamantes\n3 TM 26'; fire($('#pg-dn-fb-list'), 'input');
+        $('#pg-dn-fb-dia-qty').value = '5'; $('#pg-dn-fb-keep').value = '1000';
+        const fbItens = $('#pg-dn-fb-items').children.length;
+        $('#pg-dn-fb-now').click();
+        const cfgFb = JSON.parse(window.localStorage.getItem('pgDiscordNotifyCfg'));
+        log('fastbuy itens=' + fbItens + ' salvo=' + JSON.stringify(cfgFb.fastBuyList) + ' dia=' + cfgFb.fastBuyDiamondQty + ' keep=' + cfgFb.fastBuyKeepGold + ' | status=' + $('#pg-dn-fb-status').textContent + ' | faixaNaAba=' + $('#pg-dn-trip').parentElement.dataset.pane);
+        if (!(fbItens === 3 && cfgFb.fastBuyList.length === 3 && cfgFb.fastBuyList[1].all && cfgFb.fastBuyDiamondQty === 5 && cfgFb.fastBuyKeepGold === 1000)) throw new Error('Fast Buy: lista/campos não gravados pelo botão');
+        $('#pg-dn-fb-cancel').click();
         panel.querySelector('.dn-tab[data-tab=profissao]').click();
         log('profissao=' + $('#pg-dn-catch-status').textContent + ' | areas=' + [...panel.querySelectorAll('.pg-dn-catch-area:checked')].map(c => c.value) + ' | prof=' + $('#pg-dn-prof-status').textContent);
         $('#pg-dn-catch').checked = true; fire($('#pg-dn-catch'), 'change');
