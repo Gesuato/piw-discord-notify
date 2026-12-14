@@ -168,6 +168,10 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   venda e do guardar por 2 h (`fastBuyKeepsItem`). Último resultado em `localStorage.pgDiscordNotifyFastBuy` (fora do cfg). Aviso no canal
   Compras (`postWebhook('buy')`). CONFIRMADO no log em 14/12/2026 (contas 1, 2, 4, "tudo de diamantes"): `buy-stack` responde `{ ok, name,
   bought, total, currency }` e o anúncio de diamante tem `refId: 0`; a viagem saiu em ~10 s e parou em "chegou ao mínimo de gold". Logs `fastbuy-pedido`, `fastbuy-cidade`, `fastbuy-compra`, `fastbuy-erro`, `fastbuy-fim`, `fastbuy-cancelado`.
+  v3.88.0 (pedido do usuário em 14/12/2026): `cfg.fastBuyRepeat` ("Repetir em toda viagem à cidade") = tarefa `fastbuy` de CARONA em
+  `tripAugment` (`fastBuyRepeatWanted`); sem viagem urgente própria, mas conta como "algo a levar" na viagem do relógio. Saldo conhecido
+  (`marketGold`/`marketDiamonds`) já no mínimo em todas as moedas dos pedidos = sem carona (`fastBuyNothingAffordable`). A carona roda DEPOIS
+  da venda (só o Fast Buy do botão vai primeiro, `t.carona`), só avisa quando comprou e nunca conta como falha da viagem.
   Teste: `node test/fastbuy.test.js` (loader próprio: Mercado Global + Fast Buy; servidor falso de anúncios).
 - Cura na Joy (v3.22.0, aba Compras → 💊 Nurse Joy, `cfg.healJoyEnabled`, módulo `// ---- Cura na Joy` antes da Lógica
   principal; bundle em 29/09/2026, campos ainda não vistos no log): `field` traz `fainted`, `reviveInMs`, `noRevive` (time

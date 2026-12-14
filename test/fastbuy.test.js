@@ -42,7 +42,7 @@ function loadFastBuy(cfg, init) {
     };
     const factory = new Function(...Object.keys(ctx), mod + `
         return { parseFastBuyLine, parseFastBuyText, fastBuyLineText, fastBuyOrders, fastBuyNow, fastBuyCancel, fastBuyCityWork, fastBuyKeepsItem,
-                 fastBuyStatus, fastBuyLast, fastBuySummary, fastBuyPending,
+                 fastBuyStatus, fastBuyLast, fastBuySummary, fastBuyPending, fastBuyRepeatWanted, fastBuyNothingAffordable, marketNoteGold, marketNoteDiamonds,
                  get marketGold() { return marketGold; }, get marketDiamonds() { return marketDiamonds; } };`);
     return { api: factory(...Object.values(ctx)), state, tripNeeds };
 }
@@ -162,5 +162,26 @@ function fakeServer(listings, bal) {
         const { api: c } = loadFastBuy({ fastBuyList: [] }, { items: ITEMS, api: srv.api });
         assert((await c.fastBuyNow()).ok === false, 'lista vazia');
     }
+    // 6) v3.88.0 Repetir em toda viagem: carona só com saldo acima do mínimo; carona sem compra não avisa nem falha; com compra avisa
+    {
+        const srv = fakeServer([{ id: 'd1', kind: 'diamonds', refId: 0, price: 7000, quantity: 100, currency: 'GOLD' }], { gold: 50000, diamonds: 0 });
+        const cfg = { fastBuyRepeat: true, fastBuyDiamondAll: true, fastBuyList: [], fastBuyKeepGold: 20000 };
+        const { api, state } = loadFastBuy(cfg, { items: ITEMS, api: srv.api });
+        assert(api.fastBuyRepeatWanted(), 'gold desconhecido: vai de carona (confere na cidade)');
+        api.marketNoteGold(20000);
+        assert(!api.fastBuyRepeatWanted() && api.fastBuyNothingAffordable(), 'gold no mínimo: sem carona');
+        api.marketNoteGold(50000);
+        assert(api.fastBuyRepeatWanted(), 'gold acima do mínimo: carona');
+        let r = await api.fastBuyCityWork('carona');
+        assert(r.ok && srv.diamonds === 4 && state.hooks.length === 1, 'carona com compra: compra e avisa');
+        srv.gold = 20000; api.marketNoteGold(50000);   // painel achava que tinha gold; na cidade a loja diz que não
+        r = await api.fastBuyCityWork('carona');
+        assert(r.ok && /nada comprado/.test(r.motivo) && state.hooks.length === 1, 'carona sem compra: ok e sem aviso: ' + JSON.stringify(r));
+        cfg.fastBuyRepeat = false;
+        assert(!api.fastBuyRepeatWanted(), 'desligado: sem carona');
+        const { api: b } = loadFastBuy({ fastBuyRepeat: true, fastBuyList: [] }, { items: ITEMS, api: srv.api });
+        assert(!b.fastBuyRepeatWanted(), 'sem pedido: sem carona');
+    }
+
     console.log('OK fastbuy.test.js');
 })().catch(e => { console.error(e); process.exit(1); });

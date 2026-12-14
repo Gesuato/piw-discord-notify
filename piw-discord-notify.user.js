@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.87.1
+// @version      3.88.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.87.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.88.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -63,6 +63,7 @@
         fastBuyDiamondAll: false, // v3.87.0 "tudo": compra diamantes até o gold chegar ao mínimo (fastBuyKeepGold)
         fastBuyKeepGold: 0,     // v3.87.0 mínimo de gold que fica na conta (o Fast Buy nunca gasta abaixo; "tudo" compra até ele)
         fastBuyKeepDiamonds: 0, // v3.87.0 diamonds que o Fast Buy nunca gasta
+        fastBuyRepeat: false,   // v3.88.0 repete o Fast Buy (mesma lista/diamantes) em toda viagem à cidade, de carona
         marketToFamily: true,   // v3.59.0 o que o Mercado comprou vai para o depósito da família na próxima viagem à cidade (pedido do usuário em 10/11/2026)
         marketFlipEnabled: false,  // v3.69.0 revenda em ciclo: compra o item em diamonds, anuncia por gold, compra diamond com gold, repete
         marketFlipItem: '',        // nome do item do ciclo (ex.: Bronze Boss Token)
@@ -8031,10 +8032,11 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             else if (key === 'ginasio') tarefas.push({ key, run: () => gymCityWork() });
             else if (key === 'jenny') tarefas.push({ key, run: () => invJennyCityWork() });   // v3.50.0: Officer Jenny (Shopping)
             else if (key === 'breeding') tarefas.push({ key, run: () => breedCityWork() });
-            else if (key === 'fastbuy') tarefas.push({ key, run: () => fastBuyCityWork() });   // v3.87.0: Fast Buy no Mercado de Cerulean
+            else if (key === 'fastbuy') tarefas.push({ key, carona: n.motivo === 'carona', run: () => fastBuyCityWork(n.motivo === 'carona' ? 'carona' : 'botão') });   // v3.87.0: Fast Buy no Mercado de Cerulean
         }
-        // v3.87.0: o Fast Buy vai primeiro (é o que o usuário pediu agora; a venda da mesma viagem não deve gastar o tempo antes).
-        const iFb = tarefas.findIndex(t => t.key === 'fastbuy');
+        // v3.87.0: o Fast Buy do botão vai primeiro (é o que o usuário pediu agora). v3.88.0: o de carona (Repetir) fica no fim, depois
+        // da venda, para gastar também o gold que a venda acabou de render.
+        const iFb = tarefas.findIndex(t => t.key === 'fastbuy' && !t.carona);
         if (iFb > 0) tarefas.unshift(tarefas.splice(iFb, 1)[0]);
         // v3.72.0: o Codex queima ANTES de a venda de Pokémon vender os mesmos Pokémon.
         const iCodex = tarefas.findIndex(t => t.key === 'codex'), iPokes = tarefas.findIndex(t => t.key === 'pokes');
@@ -8134,6 +8136,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         if (!has('ginasio') && typeof gymWanted === 'function' && gymWanted()) needs.push(['ginasio', { dados: null, motivo: 'carona' }]);
         if (!has('jenny') && typeof invJennyWanted === 'function' && invJennyWanted()) needs.push(['jenny', { dados: null, motivo: 'carona' }]);
         if (!has('breeding') && typeof breedWanted === 'function' && breedWanted()) needs.push(['breeding', { dados: null, motivo: 'carona' }]);
+        if (!has('fastbuy') && typeof fastBuyRepeatWanted === 'function' && fastBuyRepeatWanted()) needs.push(['fastbuy', { dados: null, motivo: 'carona' }]);   // v3.88.0
         if (!has('guardar') && typeof marketFamilyWanted === 'function' && marketFamilyWanted()) needs.push(['guardar', { dados: null, motivo: 'itens comprados no Mercado Global para a família' }]);   // v3.59.0
         if (!has('guardar') && typeof breedSupplyTripWanted === 'function') {   // v3.75.0: comida para o breeding de outra conta
             const sup = breedSupplyTripWanted();
@@ -13236,6 +13239,10 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
     // guardar por FB_KEEP_MS (`fastBuyKeepsItem`) para a própria viagem não vender/guardar o que acabou de comprar.
     // Resultado da última compra em `localStorage.pgDiscordNotifyFastBuy` (fora do cfg); aviso no canal Compras (vazio = Alertas).
     // Logs `fastbuy-pedido`, `fastbuy-cidade`, `fastbuy-compra`, `fastbuy-erro`, `fastbuy-fim`.
+    // v3.88.0 (pedido do usuário em 14/12/2026, contas 3 e 4 com "tudo de diamantes"): `fastBuyRepeat` = a tarefa `fastbuy` vai de
+    // CARONA em toda viagem à cidade (`fastBuyRepeatWanted` em `tripAugment`; não gera viagem própria). Sem nada a comprar porque o
+    // saldo já está no mínimo, nem lê o mercado (`fastBuyNothingAffordable`, pelo gold/diamonds conhecido). Na carona só avisa no
+    // Discord quando comprou algo e a tarefa não conta como falha da viagem quando não havia o que comprar.
 
     const FB_CITY = 'cerulean';
     const FB_CITY_WAIT_MS = 3000;
@@ -13350,7 +13357,22 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
     }
 
     // Tarefa da viagem (e do botão com a conta já na cidade).
-    async function fastBuyCityWork() {
+    // v3.88.0: com o saldo já no mínimo em todas as moedas dos pedidos, não há o que comprar (evita ler o mercado a cada viagem).
+    function fastBuyNothingAffordable(d) {
+        const orders = fastBuyOrders(d);
+        if (!orders.length) return true;
+        return orders.every(e => {
+            const cur = fbCur(e), saldo = marketBalance(cur);
+            return saldo != null && saldo <= fbKeep(cur, d);
+        });
+    }
+    function fastBuyRepeatWanted(d) {
+        d = d || cfg;
+        if (!d.fastBuyRepeat || fbRunning || !fastBuyOrders(d).length) return false;
+        return !fastBuyNothingAffordable(d);
+    }
+    async function fastBuyCityWork(motivo) {
+        const carona = motivo === 'carona';
         const list = fastBuyOrders();
         if (!list.length) return { ok: true, motivo: 'lista vazia' };
         if (fbRunning) return { ok: false, motivo: 'já estou comprando' };
@@ -13457,11 +13479,12 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             };
             fbSave();
             logEvent('fastbuy-fim', { itens: fbLast.itens.map(x => `${x.item}: ${x.comprado}/${fbQtyText(x.pedido)}${x.gasto ? ` por ${x.gasto} ${x.moeda}` : ''}${x.erro ? ` (${x.erro})` : ''}`), gold: fbLast.gold, diamonds: fbLast.diamonds, seg: Math.round((fbLast.fim - t0) / 1000) });
-            fastBuyAlert(fbLast);
+            if (!carona || fbLast.itens.some(x => x.comprado > 0)) fastBuyAlert(fbLast);   // v3.88.0: carona só avisa quando comprou
             fbNotify();
         }
         const ok = fbLast.itens.every(x => x.comprado >= x.pedido || (x.all && x.comprado > 0));
         const algum = fbLast.itens.some(x => x.comprado > 0);
+        if (carona) return { ok: true, motivo: algum ? null : `nada comprado (${fastBuySummary(fbLast)})`, itens: fbLast.itens };   // v3.88.0
         return { ok: ok || algum, motivo: ok ? null : fastBuySummary(fbLast), itens: fbLast.itens };
     }
 
@@ -13492,13 +13515,14 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
     // Linha de status do painel.
     function fastBuyStatus() {
         if (fbRunning) return '⚡ Comprando no Mercado de Cerulean…';
+        const rep = cfg.fastBuyRepeat ? (fastBuyNothingAffordable() ? ' · Repetir ligado: saldo no mínimo, a próxima viagem não compra' : ' · Repetir ligado: compra de novo na próxima viagem à cidade') : '';
         if (fastBuyPending()) {
             if (typeof tripRunning !== 'undefined' && tripRunning) return '🧭 Viagem à cidade em andamento; o Fast Buy vai junto';
             return `🧭 Viagem a Cerulean pedida${typeof tripWaitReason !== 'undefined' && tripWaitReason ? `, esperando: ${tripWaitReason}` : ' (sai em até 30 s)'}`;
         }
-        if (!fbLast) return 'Nenhuma compra ainda. Escreva a lista e aperte "⚡ Comprar agora".';
+        if (!fbLast) return 'Nenhuma compra ainda. Escreva a lista e aperte "⚡ Comprar agora".' + rep;
         const hora = new Date(fbLast.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-        return `Última compra ${hora}`;
+        return `Última compra ${hora}${rep}`;
     }
     function fastBuyLast() { return fbLast; }
 
@@ -13805,6 +13829,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             }
             case 'fastbuy': {   // v3.87.0
                 if (typeof fastBuyBusy === 'function' && fastBuyBusy()) return 'on';
+                if (d.fastBuyRepeat) return fastBuyOrders(d).length ? 'on' : 'warn';   // v3.88.0
                 return 'off';   // não é um módulo ligado: só o botão "Comprar agora"
             }
             case 'treino': {
@@ -13873,7 +13898,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             `Venda: ${[d.sellEnabled ? (d.sellRule ? `drops comuns até ${sellRuleMaxPrice(d) ? `${fmtNum(sellRuleMaxPrice(d))} gold` : 'qualquer preço'}${Object.keys(d.sellItems || {}).length ? ` + ${Object.keys(d.sellItems || {}).length} marcados` : ''}` : `${Object.keys(d.sellItems || {}).length} drops marcados`) : '', d.pokeSellEnabled ? `Pokémon (${TIERS.filter(t => pokeSellLimit(d, t.key) > 0).length} raridades${pokeSellKeepQ(d) ? `, guarda ≥ ${pokeSellKeepQ(d)}` : ''})` : '', depositWanted(d) ? 'guardar' : ''].filter(Boolean).join(' + ') || 'desligada'} · viagem ${d.tripEveryMin}${d.tripEveryMaxMin > d.tripEveryMin ? `–${d.tripEveryMaxMin}` : ''} min`,
             `Codex: ${codexOn(d) ? `queima ${codexSpecies(d).length ? codexSpecies(d).join(', ') : 'todas as espécies'} até ${CODEX_LEVEL_NAMES[codexGoal(d)]}${codexMaxQ(d) ? `, qualidade < ${codexMaxQ(d)}` : ''}` : 'desligado'}`,
             `Mercado: ${d.marketEnabled ? (marketList(d).length ? `${marketList(d).filter(marketEntryDone).length}/${marketList(d).length} pedidos, a cada ${marketEveryRange(d).min}${marketEveryRange(d).max > marketEveryRange(d).min ? `–${marketEveryRange(d).max}` : ''} min${marketKeepGold(d) ? `, reserva ${marketKeepGold(d).toLocaleString('pt-BR')} gold` : ''}${marketKeepDiamonds(d) ? `, reserva ${marketKeepDiamonds(d)} diamonds` : ''}${d.marketToFamily ? ', comprado → família' : ''}` : 'sem pedido') : 'desligado'}${d.marketFlipEnabled ? ` · revenda ${marketFlipReady(d) ? `de ${d.marketFlipItem}` : 'incompleta'}` : ''}`,
-            (fastBuyList(d).length || fastBuyDiamondQty(d)) ? `Fast Buy: ${fastBuyOrders(d).length} pedido(s) pelo botão, padrão ${fastBuyDefaultCur(d) === 'DIAMONDS' ? 'diamantes' : 'gold'}` : '',
+            (fastBuyList(d).length || fastBuyDiamondQty(d)) ? `Fast Buy: ${fastBuyOrders(d).length} pedido(s) pelo botão, padrão ${fastBuyDefaultCur(d) === 'DIAMONDS' ? 'diamantes' : 'gold'}${d.fastBuyRepeat ? ', repete em toda viagem' : ''}` : '',
             `Treino: ${[d.routeEnabled && rota.length ? (st >= rota.length ? 'rota concluída' : `rota${cfg.routeName ? ` "${cfg.routeName}"` : ''} ${st + 1}/${rota.length}`) : ((Number(d.levelAlertAt) || 0) ? `nível ${d.levelAlertAt}${d.levelSwap ? ' + troca' : ''}` : ''), d.dailyEnabled ? (d.dailyAuto ? `daily sozinha (${dailyAreas(d).join('+')})` : 'daily') : '', d.giftEnabled ? 'gift' : '', d.evolveEnabled ? 'evolução' : '', d.slotEnabled ? 'slot machine' : ''].filter(Boolean).join(' + ') || 'desligado'}`,
             `Profissão: ${[d.catchRouteEnabled ? `rota de captura (${(Array.isArray(d.catchRouteAreas) && d.catchRouteAreas.length ? d.catchRouteAreas : ['kanto']).join('+')}${Number(d.catchRouteMaxLevel) ? ` até lv ${d.catchRouteMaxLevel}` : ''}${d.catchRouteAuto ? ', bola auto' : ''})` : '', d.clanEnabled ? `clã ${clanName(d.clanKey)}${d.clanRoute ? ' + caça' : ''}` : '', profOn(d) ? `profissão ${[d.profRankupEnabled ? 'rank up' : '', d.profRoute ? 'caça' : ''].filter(Boolean).join(' + ')}` : ''].filter(Boolean).join(' + ') || 'desligada'}`,
             `Breeding: ${d.breedEnabled ? `${breedActiveLines(d).length} ${breedActiveLines(d).length === 1 ? 'linhagem' : 'linhagens'}${d.breedDouble ? ' + dobrar' : ''}${d.breedFoodBreed ? ' + cria comida' : ''}` : 'desligado'}`,
@@ -14398,11 +14423,12 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <h3>🔒 Mínimo na conta</h3>
                         <div class="dn-inline">Parar quando a conta ficar com <input id="pg-dn-fb-keep" class="dn-input dn-input--sm" type="number" min="0" step="1000" placeholder="0"> gold e <input id="pg-dn-fb-keep-dia" class="dn-input dn-input--sm" type="number" min="0" step="1" placeholder="0"> diamonds (nunca gasta abaixo disto)</div>
                         <div class="dn-status col"><div id="pg-dn-fb-status"></div><ol class="dn-route" id="pg-dn-fb-last"></ol></div>
+                        <label class="dn-toggle"><input id="pg-dn-fb-repeat" type="checkbox"><span class="sw"></span>Repetir em toda viagem à cidade (vai de carona; salve para valer)</label>
                         <div class="dn-actions">
                             <button type="button" class="dn-btn dn-btn--primary dn-btn--sm" id="pg-dn-fb-now" title="Grava esta aba, viaja a Cerulean, vai ao Mercado e compra o mais barato de cada linha. Volta para a hunt no fim.">⚡ Comprar agora</button>
                             <button type="button" class="dn-btn dn-btn--ghost dn-btn--sm" id="pg-dn-fb-cancel" title="Cancela a viagem pedida, se ela ainda não saiu.">Cancelar</button>
                         </div>
-                        <p class="dn-help">Uma linha por item: <b>quantidade item</b> (compra pelo menor preço, na moeda escolhida acima), <b>quantidade item gold</b> / <b>quantidade item diamantes</b> (escolhe a moeda da linha) ou <b>quantidade item preço gold|diamantes</b> (preço MÁXIMO por unidade; 5.000, 5k e 1,5m valem). No lugar da quantidade, <b>tudo</b> compra o máximo que der até a conta ficar com o mínimo de gold/diamantes de "Mínimo na conta" (ex.: <b>tudo Ultra Ball 300 gold</b>; sem preço máximo, gasta até o mínimo no que estiver anunciado). O botão grava só esta aba e: sai da hunt, viaja a Cerulean, vai ao Mercado e compra os anúncios de outros jogadores SEMPRE do mais barato para o mais caro, até fechar a quantidade ou passar do preço máximo; depois volta para a hunt. Com a conta já na cidade, compra na hora. O comprado fica fora da venda e do guardar por 2 h. Aviso no canal Compras (vazio = Alertas).</p>
+                        <p class="dn-help">Uma linha por item: <b>quantidade item</b> (compra pelo menor preço, na moeda escolhida acima), <b>quantidade item gold</b> / <b>quantidade item diamantes</b> (escolhe a moeda da linha) ou <b>quantidade item preço gold|diamantes</b> (preço MÁXIMO por unidade; 5.000, 5k e 1,5m valem). No lugar da quantidade, <b>tudo</b> compra o máximo que der até a conta ficar com o mínimo de gold/diamantes de "Mínimo na conta" (ex.: <b>tudo Ultra Ball 300 gold</b>; sem preço máximo, gasta até o mínimo no que estiver anunciado). O botão grava só esta aba e: sai da hunt, viaja a Cerulean, vai ao Mercado e compra os anúncios de outros jogadores SEMPRE do mais barato para o mais caro, até fechar a quantidade ou passar do preço máximo; depois volta para a hunt. Com a conta já na cidade, compra na hora. O comprado fica fora da venda e do guardar por 2 h. Aviso no canal Compras (vazio = Alertas). Com <b>Repetir em toda viagem à cidade</b>, a mesma compra vai de carona em TODA viagem (venda, poções, relógio…), sem gerar viagem própria; com o saldo já no mínimo nem lê o mercado, e só avisa quando comprou. Use um preço máximo para não comprar caro quando o mercado subir.</p>
                     </div>
                 </section>
                 <section class="dn-pane" data-pane="boss" hidden>
@@ -14865,6 +14891,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 fastBuyDiamondMax: Math.max(0, marketParsePrice($('#pg-dn-fb-dia-max').value) || parseInt($('#pg-dn-fb-dia-max').value, 10) || 0),
                 fastBuyKeepGold: Math.max(0, parseInt($('#pg-dn-fb-keep').value, 10) || 0),
                 fastBuyKeepDiamonds: Math.max(0, parseInt($('#pg-dn-fb-keep-dia').value, 10) || 0),
+                fastBuyRepeat: $('#pg-dn-fb-repeat').checked,   // v3.88.0
             };
         }
         function renderFastBuy() {
@@ -14886,7 +14913,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-fb-cancel').disabled = !fastBuyPending();
         }
         onFastBuyChange = () => { if (!panel.hidden) { renderFastBuy(); renderState(); } };
-        for (const id of ['#pg-dn-fb-list', '#pg-dn-fb-cur', '#pg-dn-fb-dia-qty', '#pg-dn-fb-dia-all']) $(id).addEventListener('input', () => renderFastBuy());
+        for (const id of ['#pg-dn-fb-list', '#pg-dn-fb-cur', '#pg-dn-fb-dia-qty', '#pg-dn-fb-dia-all', '#pg-dn-fb-repeat']) $(id).addEventListener('input', () => renderFastBuy());
         $('#pg-dn-fb-now').onclick = () => {
             const ruins = parseFastBuyText($('#pg-dn-fb-list').value).ruins;
             if (ruins.length) { flash(`⚠ Fast Buy: ${ruins.length} linha(s) inválida(s): ${ruins.slice(0, 3).join(' | ')}`, 'warn'); return; }
@@ -15871,6 +15898,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-fb-dia-max').value = fastBuyDiamondMax(cfg);
             $('#pg-dn-fb-keep').value = Number(cfg.fastBuyKeepGold) || 0;
             $('#pg-dn-fb-keep-dia').value = Number(cfg.fastBuyKeepDiamonds) || 0;
+            $('#pg-dn-fb-repeat').checked = Boolean(cfg.fastBuyRepeat);   // v3.88.0
             $('#pg-dn-flip').checked = Boolean(cfg.marketFlipEnabled);   // v3.69.0
             $('#pg-dn-flip-item').value = cfg.marketFlipItem || '';
             $('#pg-dn-flip-buy').value = Number(cfg.marketFlipBuyMax) || '';
