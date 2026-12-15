@@ -499,6 +499,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `breeding-caca { fase:'captura-nao-alcanca' }`, painel manda criar comida). Abaixo disso caça normal (raro perto de 1,8: o limite é `breedHuntMax`).
   v3.81.0: a regra das 6 h SAIU — com 1 ovo a cada ~2–3 h e estoque 5, comida esperando na fila virava "parada" e a conta caçava com a
   família cheia. Parada agora = comida que o breeding PULOU 2x (consumiu uma de Q maior com ela lá; `seen[id].skip`, `BREED_SUPPLY_SKIPS`).
+  v3.88.1 (pergunta do usuário em 14/12/2026: 3 linhagens de Aron = 3 pedidos da mesma espécie): faixas de pedidos da mesma espécie se
+  sobrepõem; cada Pokémon conta para UM pedido só — família (`breedSupplyMissing`: agora vence futuro, maior estimativa com vaga) e box
+  (`breedSupplyAlloc` → `byKey[r.key]{ now, fut }`, sem repetir id); consumo vai para o pedido de MENOR estimativa cuja faixa tinha a Q,
+  senão o de maior estimativa abaixo dela (antes a comida Q 1,65 de 1,714 subia as estimativas de 1,214 e 1,314). Captura da caça vale
+  para qualquer pedido da espécie. Fim do caso 18 do teste.
   v3.49.0 (mudança do JOGO, 26/10/2026, vista no outro PC: "Comida em criação … porém não tem nada sendo incubado" — cotação e última
   viagem falhando com "Os dois pais precisam estar na Breeding Box — separe-os na aba Breeding Box do Depósito"): o Depósito ganhou a
   aba 🥚 **Breeding Box** e só quem está nela cota/cruza no centro (`docs/mensagens-do-jogo.md` → "Breeding Box"). `pokes[].breedingBox`

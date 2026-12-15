@@ -784,10 +784,38 @@ function fakeApi(opts) {
             assert(g.state.switches.length === 0, 'Q 1,96 não caça: ' + JSON.stringify(g.state.switches));
             assert(/captura não passa de 1.8/.test(g.api.breedHuntLine()), 'painel explica: ' + g.api.breedHuntLine());
         }
+        // v3.88.1: 3 pedidos da MESMA espécie (3 linhagens de Aron) — faixas que se sobrepõem não contam 2x e o consumo vai para UM pedido
+        {
+            const AR = (id, q) => P({ id, name: 'Aron', speciesId: 304, quality: q, ivTotal: 100 });
+            const txt = ['comida aron 1.714 181 150 1.940', 'comida aron 1.214 181 150 1.940', 'comida aron 1.314 181 150 1.940'].join(String.fromCharCode(10));
+            const box = [AR('a1', 1.70), AR('a2', 1.65), AR('a3', 1.60), AR('b1', 1.30), AR('o1', 1.20), AR('o2', 1.19), AR('o3', 1.18), AR('c1', 1.10)];
+            const famA = { pokes: [], items: [] };
+            const a3 = loadBreedModule({ breedEnabled: false, breedSupply: txt, breedSupplyStock: 2, breedSupplyFuture: 0 }, { pokes: [LIDER].concat(box), family: famA });
+            const ids = [...a3.api.breedSupplyWantedIds()].sort();
+            assert(ids.join() === 'a1,a2,b1,o1,o2,o3', '3 pedidos × estoque 2 = 6 Pokémon diferentes (1,19–1,20 servem para 1,214 e 1,314): ' + ids);
+            // família com 2 na faixa comum: contam para UM pedido só (o de maior estimativa com vaga)
+            famA.pokes.push(AR('f1', 1.20), AR('f2', 1.19));
+            const miss = a3.api.breedSupplyMissing();
+            const by = Object.fromEntries(miss.map(m => [m.r.q, m]));
+            assert(by[1.314].tem === 2 && by[1.214].tem === 0 && by[1.214].falta === 2 && by[1.714].falta === 2, 'família contada 1x: ' + JSON.stringify(miss.map(m => [m.r.q, m.tem, m.falta])));
+            assert([...a3.api.breedSupplyWantedIds()].sort().join() === 'a1,a2,o1,o2', 'guarda o que falta para 1,714 e 1,214: ' + [...a3.api.breedSupplyWantedIds()]);
+            // consumo: a comida Q 1,65 da linhagem de 1,714 não mexe nas estimativas de 1,214 e 1,314
+            famA.pokes.push(AR('f3', 1.65), AR('f4', 1.25));
+            a3.api.breedSupplyOnFamily();
+            famA.pokes.splice(famA.pokes.findIndex(p => p.id === 'f3'), 1);
+            a3.api.breedSupplyOnFamily();
+            const cons = () => a3.state.logs.filter(([k, d]) => k === 'breeding-pedido' && d.fase === 'consumida').map(([, d]) => d.estimativa);
+            assert(cons().join() === '1.714 → 1.724', 'só o pedido de 1,714 subiu: ' + JSON.stringify(cons()));
+            // Q 1,19 serve a 1,214 e 1,314: vai para o de menor estimativa (o breeding come a mais fraca que serve)
+            famA.pokes.splice(famA.pokes.findIndex(p => p.id === 'f2'), 1);
+            a3.api.breedSupplyOnFamily();
+            assert(cons().join() === '1.714 → 1.724,1.214 → 1.224', 'uma estimativa por consumo: ' + JSON.stringify(cons()));
+            assert(/quem sobe ~Q 1\.314 IV 181/.test(a3.api.breedSupplyLine()), 'pedido de 1,314 intacto: ' + a3.api.breedSupplyLine());
+        }
         // sem pedido: desligado
         const m0 = loadBreedModule({ breedEnabled: false, breedSupply: '', breedSupplyStock: 5 }, { pokes: [LIDER, A] });
         assert(!m0.api.breedSupplyOn() && m0.api.breedSupplyWantedIds().size === 0, 'sem pedido = desligado');
     }
 
-    console.log('OK breeding.test — filtro da comida (Q e IV menores, teto, família), checklist da cotação (donorId/growth/baseQuality), teto de protegidos (v3.47.0), comida em criação (v3.48.0), Breeding Box (v3.49.0), teto de quality (v3.57.0), caça da comida (v3.74.0), abastecer outra conta (v3.75.0), plano + viagem, cidade (stones e comida da família, Breeding Box, POST breed), parado/retry, hatch e filho');
+    console.log('OK breeding.test — filtro da comida (Q e IV menores, teto, família), checklist da cotação (donorId/growth/baseQuality), teto de protegidos (v3.47.0), comida em criação (v3.48.0), Breeding Box (v3.49.0), teto de quality (v3.57.0), caça da comida (v3.74.0), abastecer outra conta (v3.75.0; vários pedidos da espécie v3.88.1), plano + viagem, cidade (stones e comida da família, Breeding Box, POST breed), parado/retry, hatch e filho');
 })().catch(e => { console.error(e); process.exit(1); });
