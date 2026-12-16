@@ -2,7 +2,7 @@
 const { loadLevelModule, team, assert } = require('./harness');
 
 const { api: m, state, cfg } = loadLevelModule({
-    levelAlertAt: 0, levelSwap: false, routeEnabled: true,
+    levelAlertAt: 0, levelSwap: false, routeEnabled: true, routeSwapMode: 'etapa',
     route: [{ slug: 'pidgey', level: 10 }, { slug: 'larvitar', level: 15 }], routeStage: 0, mentionUserId: '',
 });
 const types = () => state.sent.map(o => o.type).join(',');
@@ -40,9 +40,37 @@ assert(cfg.routeStage === 2 && /Rota concluída/.test(state.hooks[0].desc), 'rot
 assert(!state.sent.some(o => o.type === 'enter-hunt'), 'não troca de hunt no fim');
 assert(m.levelTarget() === 0, 'sem alvo após a rota (levelAlertAt 0)');
 
+// v3.89.0, modo 'fim' (padrão): o líder faz a rota inteira; só no fim passa para o próximo, que começa na etapa do nível dele
+{
+    const { api, state: st, cfg: c } = loadLevelModule({
+        levelAlertAt: 0, levelSwap: false, routeEnabled: true, mentionUserId: '',
+        route: [{ slug: 'a', level: 10 }, { slug: 'b', level: 20 }, { slug: 'c', level: 30 }], routeStage: 0,
+    });
+    const sum = () => st.sent.filter(o => o.type === 'poke-summon').map(o => o.pokeId);
+    const enters = () => st.sent.filter(o => o.type === 'enter-hunt').map(o => o.slug);
+    api.updateTeam(team([10, 3, 15], 0));             // líder fecha a etapa 1: segue ELE para b, sem troca
+    assert(!sum().length && c.routeStage === 1 && enters().join() === 'b', 'mesmo líder vai para b: ' + JSON.stringify(st.sent));
+    assert(/segue para \*\*b\*\*/.test(st.hooks[0].desc), 'aviso da etapa');
+    st.longTimers.length = 0; st.sent.length = 0; st.hooks.length = 0;
+    api.updateTeam(team([25, 3, 15], 0));             // sobe acima de b: etapa c
+    assert(!sum().length && c.routeStage === 2 && enters().join() === 'c', 'vai para c sem trocar');
+    st.longTimers.length = 0; st.sent.length = 0; st.hooks.length = 0;
+    api.updateTeam(team([30, 3, 15], 0));             // fim da rota: troca para Mon1 (lv 3) e volta para a
+    assert(sum().join() === 'p1' && c.routeStage === 0 && enters().join() === 'a', 'troca no fim e recomeça em a: ' + JSON.stringify(st.sent));
+    assert(/terminou a rota/.test(st.hooks[0].desc), 'aviso de fim da rota');
+    api.updateTeam(team([30, 3, 15], 1));             // troca confirmada
+    st.longTimers.length = 0; st.sent.length = 0; st.hooks.length = 0;
+    api.updateTeam(team([30, 30, 15], 1));            // Mon1 sobe direto a 30 (ex.: Salvar atrasado): pula para o fim, Mon2 começa em b (lv 15)
+    assert(sum().join() === 'p2' && c.routeStage === 1 && enters().join() === 'b', 'próximo começa na etapa do nível dele');
+    api.updateTeam(team([30, 30, 15], 2));
+    st.longTimers.length = 0; st.sent.length = 0; st.hooks.length = 0;
+    api.updateTeam(team([30, 30, 30], 2));            // último fecha: rota concluída
+    assert(!sum().length && c.routeStage === 3 && !enters().length && /Rota concluída/.test(st.hooks[0].desc), 'rota concluída no modo fim');
+}
+
 // falha de entrada: sem field em 30 s, 2 tentativas, depois aviso
 {
-    const { api, state: st } = loadLevelModule({ routeEnabled: true, route: [{ slug: 'a', level: 5 }, { slug: 'zzz', level: 9 }], routeStage: 0 });
+    const { api, state: st } = loadLevelModule({ routeEnabled: true, routeSwapMode: 'etapa', route: [{ slug: 'a', level: 5 }, { slug: 'zzz', level: 9 }], routeStage: 0 });
     api.updateTeam(team([5, 5], 0));
     st.longTimers.shift()();                          // 30 s sem field -> tenta de novo
     assert(st.sent.filter(o => o.type === 'enter-hunt').length === 2, '2 tentativas de enter-hunt');

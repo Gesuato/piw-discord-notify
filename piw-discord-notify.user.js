@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.88.1
+// @version      3.89.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.88.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.89.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -93,6 +93,7 @@
         levelSwap: false,       // ao atingir, trocar o líder pelo próximo do time abaixo do nível
         routeEnabled: false,    // seguir a rota de treino (etapas hunt + nível); implica levelSwap
         route: [],              // [{ slug, level }] em ordem
+        routeSwapMode: 'fim',   // v3.89.0: 'fim' = o líder faz a rota inteira e só então passa para o próximo; 'etapa' = todo o time em cada etapa
         routeStage: 0,          // índice da etapa atual (persistido; >= route.length = concluída)
         routes: {},             // rotas salvas: nome -> { route, stage } (v3.9.0). route/routeStage acima = a ATIVA
         routeName: '',          // nome da rota ativa ('' = nenhuma salva ainda)
@@ -589,6 +590,15 @@
     }
     function levelEnabled() { return levelTarget() > 0; }
     function swapEnabled() { return Boolean(cfg.levelSwap) || routeActive(); }
+    // v3.89.0 (pedido do usuário em 16/12/2026): com a rota, por padrão o líder faz TODAS as etapas e só no fim da última passa o
+    // posto para o próximo do time, que começa na 1ª etapa acima do nível dele. 'etapa' = comportamento antigo (time todo por etapa).
+    function routeSwapAtEnd() { return cfg.routeSwapMode !== 'etapa'; }
+    // 1ª etapa a partir de `from` cujo nível ainda está acima de `level` (= etapa que esse Pokémon ainda não fez).
+    function routeStageFor(level, from) {
+        const l = routeList();
+        for (let k = Math.max(0, from || 0); k < l.length; k++) if (level < (Number(l[k].level) || 0)) return k;
+        return l.length;
+    }
     function routeStatus() {
         const lista = routeList();
         if (!lista.length) return 'Sem rota.';
@@ -743,6 +753,7 @@
         const alvo = levelTarget();
         const lider = teamLeader();
         if (!lider || !lider.id || lider.level < alvo || levelAlerted.has(lider.id)) return;
+        if (routeStep() && routeSwapAtEnd()) { routeLeaderReached(lider, alvo); return; }
         levelAlerted.add(lider.id);
         const who = playerName();
         const mention = cfg.mentionUserId ? `<@${cfg.mentionUserId}> ` : '';
@@ -775,6 +786,48 @@
         } else if (etapa) {
             advanceRoute();
         }
+    }
+
+    // v3.89.0: modo 'fim'. O líder fechou a etapa: segue com ELE para a próxima (pula as que ele já passou); na última, troca
+    // para o próximo do time abaixo do nível final e a rota recomeça da etapa do nível dele. Ninguém abaixo = rota concluída.
+    function routeLeaderReached(lider, alvo) {
+        levelAlerted.add(lider.id);
+        const lista = routeList();
+        const i = Number(cfg.routeStage) || 0;
+        const etapa = lista[i];
+        const nivelFinal = Number(lista[lista.length - 1].level) || 0;
+        let j = routeStageFor(lider.level, i + 1);
+        let proximo = null;
+        if (j >= lista.length) {
+            proximo = team.find(p => p.id !== lider.id && p.level < nivelFinal) || null;
+            j = proximo ? routeStageFor(proximo.level, 0) : lista.length;
+        }
+        const prox = lista[j] || null;
+        const who = playerName();
+        const mention = cfg.mentionUserId ? `<@${cfg.mentionUserId}> ` : '';
+        let acao;
+        if (proximo) acao = `🏁 **${lider.name}** terminou a rota (lv ${nivelFinal}). Trocando o líder para **${proximo.name}** (lv ${proximo.level}), que começa na etapa ${j + 1}: **${prox.slug}** até lv ${prox.level}...`;
+        else if (prox) acao = `🏁 Etapa ${i + 1} concluída (${etapa.slug}, lv ${etapa.level}). **${lider.name}** segue para **${prox.slug}** até lv ${prox.level}...`;
+        else acao = `🏁 Rota concluída: todos do time no nível ${nivelFinal} (última etapa: ${lista[lista.length - 1].slug}).`;
+        logEvent('nivel', { lider: lider.name, level: lider.level, alvo, proximo: proximo?.name || null, swap: true, modo: 'fim', etapa: i + 1, proximaEtapa: prox ? j + 1 : null });
+        postWebhook('level', {
+            content: `${mention}🎯 ${who ? `**${who}**` : 'Sua conta'}: **${lider.name}** chegou ao nível **${lider.level}**${lider.level > alvo ? ` (alvo ${alvo})` : ''}`,
+            username: 'Poke Idle World',
+            embeds: [{ title: `Nível ${alvo} atingido: ${lider.name}`, description: (who ? `Conta: ${who}\n` : '') + acao + `\n\nTime:\n${teamLine()}\nEm ${new Date().toLocaleString('pt-BR')}`, color: proximo ? 0x5865f2 : 0x57f287 }],
+        }, { evento: 'nivel', lider: lider.id, level: lider.level });
+        cfg.routeStage = j;
+        saveCfg(cfg);
+        levelAlerted.clear();
+        swapPending = null;
+        logEvent('rota', { etapaConcluida: i + 1, proxima: prox ? prox.slug : null, etapa: prox ? j + 1 : null, novoLider: proximo?.name || null, modo: 'fim' });
+        if (proximo) {
+            const enviado = sendGame({ type: 'poke-summon', pokeId: proximo.id });
+            logEvent('troca', { de: lider.name, para: proximo.name, enviado, motivo: 'fim da rota' });
+            if (enviado) { swapPending = { fromId: lider.id, toId: proximo.id, toName: proximo.name, at: Date.now() }; requestPokes(SWAP_CONFIRM_MS); }
+        }
+        if (onTeamChange) { try { onTeamChange(); } catch { /* painel fechado */ } }
+        if (prox && prox.slug !== etapa.slug) switchHunt(prox.slug, 1);
+        else if (!prox) requestPokes(POKES_MIN_GAP_MS);
     }
 
     // Todos do time no nível da etapa: avança (persistido) e troca de hunt se houver próxima etapa.
@@ -14146,7 +14199,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                             <div class="dn-actions"><button type="button" class="dn-btn dn-btn--primary dn-btn--sm" id="pg-dn-route-name-ok">OK</button><button type="button" class="dn-btn dn-btn--sm" id="pg-dn-route-name-cancel">Cancelar</button></div>
                         </div>
                         <textarea id="pg-dn-route" class="dn-textarea" rows="3" placeholder="pidgey 10&#10;larvitar 15" spellcheck="false"></textarea>
-                        <p class="dn-help">Uma etapa por linha: <b>hunt nível</b> (a hunt é o nome que aparece em "Hunt"). Quando todo o time chega ao nível, troca para a próxima hunt. Uma rota por Pokémon: crie com <b>＋ Nova</b> e troque no menu acima.</p>
+                        <label class="dn-field"><span>Troca de líder na rota</span><select id="pg-dn-route-swap" class="dn-select"><option value="fim">No fim da rota (o líder faz todas as etapas)</option><option value="etapa">A cada etapa (todo o time no nível antes da próxima hunt)</option></select></label>
+                        <p class="dn-help">Uma etapa por linha: <b>hunt nível</b> (a hunt é o nome que aparece em "Hunt"). "No fim da rota": o líder sobe etapa por etapa; ao terminar a última, o próximo do time vira líder e começa na etapa do nível dele. "A cada etapa": quando todo o time chega ao nível, troca para a próxima hunt. Uma rota por Pokémon: crie com <b>＋ Nova</b> e troque no menu acima.</p>
                         <div class="dn-actions">
                             <button type="button" class="dn-btn dn-btn--sm" id="pg-dn-route-import" title="Cole o texto da aba Rota otimizada do PIW Tools e o script monta as etapas.">Importar do PIW Tools</button>
                             <button type="button" class="dn-btn dn-btn--sm" id="pg-dn-route-piwlink" title="Copia o link do gerador de rota do PIW Tools já com o líder e o nível atuais.">Copiar link do PIW Tools</button>
@@ -14638,6 +14692,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 // com a rota ligada o campo mostra o nível da etapa (desabilitado); o valor do usuário fica em dataset.own
                 levelAlertAt: Math.max(0, parseInt(lv.disabled ? lv.dataset.own : lv.value, 10) || 0),
                 levelSwap: $('#pg-dn-level-swap').checked,
+                routeSwapMode: $('#pg-dn-route-swap').value === 'etapa' ? 'etapa' : 'fim',   // v3.89.0
                 route,
                 routeEnabled: $('#pg-dn-route-on').checked && route.length > 0,
                 catchRouteEnabled: $('#pg-dn-catch').checked,
@@ -15963,6 +16018,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-level-swap').checked = Boolean(cfg.levelSwap);
             $('#pg-dn-route').value = routeList().map(r => `${r.slug} ${r.level}`).join('\n');
             $('#pg-dn-route-on').checked = Boolean(cfg.routeEnabled);
+            $('#pg-dn-route-swap').value = cfg.routeSwapMode === 'etapa' ? 'etapa' : 'fim';
             renderRouteSelect();
             $('#pg-dn-route-name-box').hidden = true;
             renderTeam();
@@ -16135,7 +16191,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         // ---- Salvar (global; mantém os efeitos colaterais de antes) ----
         $('#pg-dn-save').onclick = () => {
             const { draft, linhasRuins, farmRuins } = readForm();
-            const alvoAntes = levelTarget(), swapAntes = swapEnabled();
+            const alvoAntes = levelTarget(), swapAntes = swapEnabled(), modoAntes = routeSwapAtEnd();
             const rotaAntes = JSON.stringify(routeList());
             const recargaAntes = JSON.stringify([cfg.reloadEnabled, cfg.reloadEveryMin, cfg.reloadEveryMaxMin]);
             const dailyAntes = JSON.stringify([cfg.dailyEnabled, cfg.dailyClaim, cfg.dailyReturnSlug, cfg.dailyAuto, cfg.dailyAreas]);
@@ -16177,7 +16233,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             if (JSON.stringify(routeList()) !== rotaAntes) cfg.routeStage = 0; // rota editada: recomeça
             if (routeList().length && !cfg.routeName) cfg.routeName = uniqueRouteName('Rota 1'); // primeira rota ganha nome sozinha (saveCfg espelha)
             // Alvo ou troca mudaram: reavalia o time inteiro (antes, ligar a troca depois do aviso não fazia nada).
-            if (levelTarget() !== alvoAntes || swapEnabled() !== swapAntes) { levelAlerted.clear(); swapPending = null; }
+            if (levelTarget() !== alvoAntes || swapEnabled() !== swapAntes || routeSwapAtEnd() !== modoAntes) { levelAlerted.clear(); swapPending = null; }
             lastPokesReqAt = 0; requestPokes(0);
             for (const k of Object.keys(ballAlerted)) delete ballAlerted[k]; // limite mudou: rearma
             for (const k of Object.keys(autoBuyAttempted)) delete autoBuyAttempted[k];

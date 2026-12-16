@@ -317,6 +317,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   pela chegada de `field`/`field-init` (piwdex `cacar()`, auto-reconnect). O script guarda `lastFieldAt`.
   Com `routeEnabled`, `levelTarget()` devolve o nível da etapa atual (`cfg.route[cfg.routeStage]`), não
   `levelAlertAt`, e `swapEnabled()` é true. Sempre usar essas duas funções, não os campos diretos.
+  v3.89.0 (pedido do usuário em 16/12/2026): `cfg.routeSwapMode` (select "Troca de líder na rota" da aba Treino). Padrão
+  `'fim'`: o líder faz TODAS as etapas (`routeLeaderReached`: fechou a etapa = segue com ele para a próxima que ainda está acima
+  do nível dele, `routeStageFor`); só no fim da última o próximo do time abaixo do nível final vira líder (`poke-summon`) e a rota
+  recomeça da etapa do nível DELE; ninguém abaixo = rota concluída. `'etapa'` = comportamento antigo (troca o líder dentro da etapa
+  até todo o time chegar ao nível, depois a próxima hunt). Caso "modo 'fim'" do `test/route.test.js`.
 - Rotas salvas (v3.9.0): `cfg.routes[nome] = { route, stage }` e `cfg.routeName`; `cfg.route`/`cfg.routeStage` seguem
   sendo a rota ATIVA (padrão de `sellItems`/`sellProfiles`). `saveCfg()` espelha a ativa em `routes[routeName]`;
   `migrateCfg()` (loadCfg e Importar config) transforma config antiga em "Rota 1". Trocar/criar/renomear/excluir
@@ -743,7 +748,8 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   no log — `golpes-campos`). `movesOnField` conta por golpe usos (frames com o golpe; área = 1 uso, vários acertos), acertos, dano,
   % da vida máxima por acerto e o intervalo real entre usos; log `golpes { hunt, lider, minutos, golpes[{ golpe, usos, acertos,
   intervaloMedioS, intervaloMinS, vidaPorAcertoPct, parteDoDanoPct }], recebidos }` a cada 5 min ou na troca de hunt/líder.
-  Teste: `node test/moves.test.js`.
+  Teste: `node test/moves.test.js`.
+
   v3.85.0 (simulador de farm, pedido do usuário em 11/12/2026: "um segundo aplicativo que simule farms em Johto e diga a melhor XP"):
   o mesmo resumo `golpes` traz `abates`, `abatesPorMin`, `xpTreinador`/`xpPorAbate`/`xpTreinadorPorHora` (field-kill), `xpLider`/
   `xpLiderPorHora` (poke-xp), `selvagensMax`/`selvagensVivosMedia` e `vidaSelvagem` (maxHp por espécie) — `movesOnKill`/`movesOnPokeXp`;
@@ -757,7 +763,8 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   cadência do líder NÃO são publicados: o app se calibra colando o log (`golpes`). ERRADO no app da v3.85.0 (provado pelo log em
   11/12/2026): vida do selvagem pela fórmula (~20× menor que a real), `range[4]` como nº de selvagens, recarga do catálogo e "mata em
   1 golpe". **Antes de recomendar hunt ou Pokémon para o time, ler `docs/combate-e-xp.md`** (fatos confirmados × hipóteses, medições
-  reais por hunt, regras práticas e a lista de erros já cometidos). v3.85.1: log `time` traz `quality`/`ivTotal`/`stats` do time.
+  reais por hunt, regras práticas e a lista de erros já cometidos). v3.85.1: log `time` traz `quality`/`ivTotal`/`stats` do time.
+
   v3.86.0 **Teste de hunts** (pedido do usuário em 11/12/2026: "mudar sozinho e analisar, 20 min por hunt, autônomo"; aba Treino → 🧪,
   botão imediato fora do Salvar; módulo `// ---- Teste de hunts (v3.86.0)` antes dos Golpes): a conta fica N min (padrão 20) em cada
   candidata, mede XP real (field-kill/poke-xp), abates e dano recebido (hits slot -1), volta para a de maior XP/h do treinador e manda a
