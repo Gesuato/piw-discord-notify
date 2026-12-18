@@ -696,7 +696,7 @@ function loadIdleModule(cfg, init) {
 // Extrai o módulo "Daily Gift" (v3.24.0) e o executa com stubs. `init.api(url, opts)` responde o REST (GET/POST
 // /api/game/daily, GET /api/game/gifts, POST /api/game/gifts/{id}/claim). Timers curtos rodam na hora; `clock.now` é o relógio.
 const F_START = '    // ---- Daily Gift';
-const F_END = '    // ---- Breeding automático';
+const F_END = '    // ---- Passe de Temporada';
 
 function loadGiftModule(cfg, init) {
     init = init || {};
@@ -727,6 +727,42 @@ function loadGiftModule(cfg, init) {
             get giftLast() { return giftLast; },
             get giftFailedAt() { return giftFailedAt; },
             get giftCenterCount() { return giftCenterCount; },
+        };`);
+    const api = factory(...Object.values(ctx));
+    return { api, state, cfg, clock };
+}
+
+// Extrai o módulo "Passe de Temporada" (v3.90.0): do marcador até o Breeding. `init.api(url, opts)` responde GET/POST.
+const PS_START = '    // ---- Passe de Temporada';
+const PS_END = '    // ---- Breeding automático';
+function loadPassModule(cfg, init) {
+    init = init || {};
+    const src = fs.readFileSync(SCRIPT, 'utf8');
+    const a = src.indexOf(PS_START), b = src.indexOf(PS_END);
+    if (a < 0 || b < 0) throw new Error('marcadores do módulo do Passe de Temporada não encontrados no script');
+    const mod = src.slice(a, b);
+    const clock = { now: Date.now() };
+    const FakeDate = new Proxy(Date, { get(t, k) { return k === 'now' ? () => clock.now : t[k]; } });
+    const state = { calls: [], hooks: [], logs: [], longTimers: [], events: [] };
+    const ctx = {
+        cfg,
+        gameApi: (url, opts) => { state.calls.push({ url, opts }); return Promise.resolve().then(() => init.api(url, opts)); },
+        logEvent: (k, d) => state.logs.push([k, d]),
+        postWebhook: (k, p, m) => { state.hooks.push({ kind: k, content: p.content || '', desc: p.embeds?.[0]?.description || '', meta: m }); return Promise.resolve(true); },
+        playerName: () => 'Teste',
+        fmtNum: (n) => String(n),
+        setTimeout: (fn, ms) => { if (ms >= 5000) { state.longTimers.push(fn); return 99; } fn(); return 1; },
+        clearTimeout: () => {},
+        Date: FakeDate,
+        window: { dispatchEvent: (e) => state.events.push(e.type) },
+        Event: class { constructor(t) { this.type = t; } },
+    };
+    const factory = new Function(...Object.keys(ctx), mod + `
+        return {
+            passTick, passStatus, schedulePassCheck, parsePass,
+            get pass() { return pass; },
+            get passLast() { return passLast; },
+            get passFailedAt() { return passFailedAt; },
         };`);
     const api = factory(...Object.values(ctx));
     return { api, state, cfg, clock };
@@ -1821,4 +1857,4 @@ function loadDungeonModule(cfg, init) {
     return { api, state, clock, cfg: ctx.cfg };
 }
 
-module.exports = { loadDungeonModule, loadRaidModule, loadSellModule, loadMarketModule, loadProfModule, loadInvasionModule, loadGymModule, loadHoldModule, loadBossModule, loadHumanModule, loadFarmModule, loadGuildModule, loadBreedModule, loadSlotModule, loadEvolveModule, loadDetailsModule, loadGiftModule, loadIdleModule, loadHealModule, loadSupplyModule, loadDepositModule, loadClanModule, loadLevelModule, loadReloadModule, loadDailyModule, loadCatchModule, loadPokeSellModule, loadBallsModule, loadTripModule, team, assert };
+module.exports = { loadPassModule, loadDungeonModule, loadRaidModule, loadSellModule, loadMarketModule, loadProfModule, loadInvasionModule, loadGymModule, loadHoldModule, loadBossModule, loadHumanModule, loadFarmModule, loadGuildModule, loadBreedModule, loadSlotModule, loadEvolveModule, loadDetailsModule, loadGiftModule, loadIdleModule, loadHealModule, loadSupplyModule, loadDepositModule, loadClanModule, loadLevelModule, loadReloadModule, loadDailyModule, loadCatchModule, loadPokeSellModule, loadBallsModule, loadTripModule, team, assert };

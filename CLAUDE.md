@@ -385,6 +385,15 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `{ granted }`. `giftTick` a cada 1 min relê a cada 30 min (5 min enquanto não liberou), resgata e entrega pelo Gift Center
   o do dia (mesmo `label`) ou tudo; '' = deixa no correio (boosts começam a contar na entrega). Aviso em `alert`;
   logs `gift`, `gift-resgate`, `gift-center`, `gift-erro`. Teste: `node test/gift.test.js` (`loadGiftModule`).
+- Passe de Temporada (v3.90.0, aba Treino → Passe de Temporada, `cfg.passEnabled` + `cfg.passPremium`; módulo `// ---- Passe de Temporada`
+  entre o Daily Gift e o Breeding; bundle de 18/12/2026, formato ainda NÃO visto no log — `passe-campos`): pedido do usuário ("resgatar a
+  recompensa do passe de batalha grátis automaticamente"). Só REST: `GET /api/game/season-pass` → `{ serverNow, level, points, ppPerLevel,
+  premium, levels[{ level, reached, milestone, freeClaimed, premClaimed, free[{ kind, label, looktype? }], prem[] }], today, weekly, prices, … }`;
+  `POST /api/game/season-pass { action:'claim', level, premium }` → o mesmo estado (um nível por POST, como o botão da tela). `passTick` (1 min)
+  relê a cada 20 min e resgata todo `reached && !freeClaimed` (premium só com `passPremium` E `premium` da conta); falha = para e espera 30 min.
+  NUNCA usa as ações pagas (`buy-double`, `buy-skip`, `recover`, `reroll`, `reroll-weekly`). Aviso único em Alertas; dispara os eventos da tela
+  (`pw:boosts-changed`, `pw:mail-badge`, `pw:invasion-energy`, `pw:pass-changed`). Logs `passe-campos`, `passe`, `passe-resgate`, `passe-erro`.
+  Teste: `node test/pass.test.js` (`loadPassModule`; o `loadGiftModule` agora termina no marcador do passe).
 - Evolução automática (v3.25.0, aba Treino → 🧬 Evolução, `cfg.evolveEnabled`; módulo `// ---- Evolução automática` antes do
   Daily Gift; bundle em 02/10/2026, formatos ainda não vistos no log): `GET /api/game/evolve?capturedId=<id>[&destId]` →
   `{ name, level, needLevel, canEvolve, hasStones, keepLevel, destName, destId?, itemOnly, stones[{ itemId, name, need, have,

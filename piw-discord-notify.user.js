@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.89.0
+// @version      3.90.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.89.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.90.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -111,6 +111,8 @@
         dailyAuto: false,       // v3.16.0: fazer a daily sozinho (escolhe missão e Pokémon do time, vai e volta)
         giftEnabled: false,     // v3.24.0 Daily Gift: resgatar o presente do dia (calendário de 28 dias) sozinho
         giftCenterMode: 'daily', // ...e no Gift Center (correio): 'daily' = entregar só o do dia | 'all' = tudo que aparecer | '' = não mexer
+        passEnabled: false,     // v3.90.0 Passe de Temporada: resgatar sozinho as recompensas grátis dos níveis alcançados
+        passPremium: false,     // ...e também as da trilha premium (só se a conta tiver o passe premium; nunca compra nada)
         evolveEnabled: false,   // v3.25.0 Evolução: quem do time chega ao nível vai à cidade (Cerulean) e evolui com as pedras da mochila
         evolveFromDepot: true,  // v3.39.0 ...pedra que falta na mochila: busca no Depot comum (POST /api/game/depot/move withdraw)
         evolveFromFamily: true, // v3.39.0 ...e no depósito da família (family-action item withdraw), nessa ordem
@@ -4182,6 +4184,146 @@
                 color: n || !resgatado ? 0x57f287 : 0xfee75c,
             }],
         }, { evento: resgatado ? 'gift-resgate' : 'gift-center', dia: resgatado ? resgatado.day : null, presente, entregues: granted });
+    }
+
+    // ---- Passe de Temporada: resgatar as recompensas grátis dos níveis alcançados (v3.90.0) ----
+    // Pedido do usuário em 18/12/2026 ("recuperar a recompensa do passe de batalha grátis automaticamente"). A janela do
+    // Season Pass (menu "seasonpass" do jogo, classes `bp2-*`) é só REST (bundle de 18/12/2026; formato ainda NÃO visto no log —
+    // `passe-campos` registra as chaves na 1ª leitura):
+    //   GET  /api/game/season-pass -> { serverNow, level, points, ppPerLevel, premium, levels:[{ level, reached, milestone,
+    //                                   freeClaimed, premClaimed, free:[{ kind, label, looktype?, special? }], prem:[...] }],
+    //                                   today, weekly, prices, recover, ballOffers, ... }
+    //   POST /api/game/season-pass { action:'claim', level, premium:false } -> o mesmo estado (a tela troca o estado pela resposta)
+    // O botão "Resgatar" da tela aparece em cada nível `reached && !freeClaimed` (e na trilha premium com `premium && !premClaimed`).
+    // O script resgata um nível por vez (como a tela), do menor para o maior. A trilha premium só com `cfg.passPremium` E a conta
+    // com o passe premium (nunca compra nada: double, skip, recover e reroll custam diamantes e não são usados). Depois de resgatar
+    // dispara os mesmos eventos da tela (`pw:boosts-changed`, `pw:mail-badge`, `pw:invasion-energy`). Aviso único em Alertas.
+    const PASS_URL = '/api/game/season-pass';
+    const PASS_TICK_MS = 60 * 1000;
+    const PASS_POLL_MS = 20 * 60 * 1000;        // relê o passe a cada 20 min (os níveis sobem com as missões)
+    const PASS_RETRY_MS = 30 * 60 * 1000;       // resgate que falhou: espera
+    const PASS_MAX_PER_RUN = 60;                // trava de segurança por leitura
+
+    let pass = null;                 // último estado resumido (parsePass)
+    let passFetchedAt = 0;
+    let passBusy = false;
+    let passFailedAt = 0;
+    let passTimer = null;
+    let passFieldsLogged = false;
+    let passLast = null;             // { levels:[n], rewards:[texto], at } do último resgate desta carga
+    let passSig = '';
+    let onPassChange = null;
+
+    function passEnabled() { return Boolean(cfg.passEnabled); }
+    function passRewardText(r) {
+        if (!r) return '';
+        const label = r.label ? String(r.label) : (r.kind ? String(r.kind) : 'recompensa');
+        const qty = Number(r.qty) || 0;
+        return qty > 1 && !/\d/.test(label) ? `${label} ×${fmtNum(qty)}` : label;
+    }
+    function parsePass(s) {
+        const levels = Array.isArray(s?.levels) ? s.levels : [];
+        const premium = Boolean(s?.premium);
+        const pend = (prem) => levels.filter(l => l && l.reached && (prem ? premium && !l.premClaimed : !l.freeClaimed))
+            .map(l => Number(l.level)).filter(n => Number.isFinite(n)).sort((a, b) => a - b);
+        return {
+            level: Math.max(0, Number(s?.level) || 0),
+            total: levels.length,
+            premium,
+            freeReady: pend(false),
+            premReady: pend(true),
+            raw: levels,
+        };
+    }
+    function passStatus(d) {
+        d = d || cfg;
+        if (!d.passEnabled) return 'desligado';
+        if (!pass) return passFetchedAt ? 'não consegui ler o passe (veja o log)' : 'ainda não lido';
+        const nivel = `nível ${fmtNum(pass.level)}/${fmtNum(pass.total)}`;
+        if (passBusy) return `${nivel} · resgatando…`;
+        const premTxt = d.passPremium && pass.premium && pass.premReady.length ? ` + ${fmtNum(pass.premReady.length)} premium` : '';
+        if (pass.freeReady.length || premTxt) return `${nivel} · ${fmtNum(pass.freeReady.length)} grátis${premTxt} para resgatar${passFailedAt ? ' (o resgate falhou, tento de novo em 30 min)' : ''}`;
+        const ult = passLast ? ` · último: nível ${passLast.levels.join(', ')}` : '';
+        return `${nivel} · tudo resgatado${ult}`;
+    }
+    function schedulePassCheck(ms) {
+        if (!passEnabled()) return;
+        clearTimeout(passTimer);
+        passTimer = setTimeout(() => { passTimer = null; passTick(true); }, ms);
+    }
+    function passTick(force) {
+        if (!passEnabled() || passBusy) return;
+        if (!force && passFetchedAt && Date.now() - passFetchedAt < PASS_POLL_MS) return;
+        return passRun();
+    }
+    async function passRun() {
+        passBusy = true;
+        const got = [];      // { level, premium, rewards:[texto] }
+        try {
+            let st = await gameApi(PASS_URL);
+            if (!passFieldsLogged) {
+                passFieldsLogged = true;
+                const l0 = Array.isArray(st?.levels) ? st.levels[0] : null;
+                logEvent('passe-campos', { chaves: st && typeof st === 'object' ? Object.keys(st) : typeof st, nivel: l0 ? Object.keys(l0) : null, recompensa: l0?.free?.[0] ? Object.keys(l0.free[0]) : null });
+            }
+            pass = parsePass(st);
+            const sig = JSON.stringify([pass.level, pass.total, pass.premium, pass.freeReady, pass.premReady]);
+            if (sig !== passSig) {
+                passSig = sig;
+                logEvent('passe', { nivel: pass.level, total: pass.total, premium: pass.premium, gratis: pass.freeReady, premiumPronto: pass.premReady });
+            }
+            if (!passFailedAt || Date.now() - passFailedAt >= PASS_RETRY_MS) {
+                const fila = pass.freeReady.map(level => ({ level, premium: false }));
+                if (cfg.passPremium && pass.premium) for (const level of pass.premReady) fila.push({ level, premium: true });
+                fila.sort((a, b) => a.level - b.level || (a.premium - b.premium));
+                for (const it of fila.slice(0, PASS_MAX_PER_RUN)) {
+                    const lv = pass.raw.find(l => Number(l?.level) === it.level);
+                    const rewards = (it.premium ? lv?.prem : lv?.free) || [];
+                    try {
+                        const r = await gameApi(PASS_URL, { method: 'POST', body: JSON.stringify({ action: 'claim', level: it.level, premium: it.premium }) });
+                        if (r && typeof r === 'object' && Array.isArray(r.levels)) { st = r; pass = parsePass(r); }
+                        const texts = (Array.isArray(rewards) ? rewards : []).map(passRewardText).filter(Boolean);
+                        got.push({ level: it.level, premium: it.premium, rewards: texts, ticket: Boolean(r?.ticketWon) });
+                        logEvent('passe-resgate', { nivel: it.level, premium: it.premium, recompensas: texts, ticket: Boolean(r?.ticketWon) });
+                        passFailedAt = 0;
+                    } catch (err) {
+                        passFailedAt = Date.now();
+                        logEvent('passe-erro', { etapa: 'resgate', nivel: it.level, premium: it.premium, erro: String(err?.message || err) });
+                        break;
+                    }
+                }
+                if (got.length) {
+                    // os mesmos eventos que a janela do jogo dispara depois de um resgate (atualiza boosts, correio e energia)
+                    try {
+                        if (typeof window !== 'undefined' && window.dispatchEvent) {
+                            for (const ev of ['pw:boosts-changed', 'pw:mail-badge', 'pw:invasion-energy', 'pw:pass-changed']) window.dispatchEvent(new Event(ev));
+                        }
+                    } catch { /* sem janela */ }
+                }
+            }
+        } catch (err) {
+            logEvent('passe-erro', { etapa: 'leitura', erro: String(err?.message || err) });
+        } finally {
+            passFetchedAt = Date.now();
+            passBusy = false;
+            if (got.length) { passLast = { levels: got.map(g => g.level + (g.premium ? 'P' : '')), rewards: got.flatMap(g => g.rewards), at: Date.now() }; passNotify(got); }
+            if (onPassChange) { try { onPassChange(); } catch { /* painel fechado */ } }
+        }
+    }
+    function passNotify(got) {
+        const who = playerName();
+        const mention = cfg.mentionUserId ? `<@${cfg.mentionUserId}> ` : '';
+        const linhas = got.map(g => `Nível ${fmtNum(g.level)}${g.premium ? ' (premium)' : ''}: ${g.rewards.join(' · ') || 'recompensa'}${g.ticket ? ' 🎫' : ''}`);
+        const n = got.length;
+        postWebhook('alert', {
+            content: `${mention}🎟️ ${who ? `**${who}**` : 'Sua conta'} resgatou ${n} recompensa${n > 1 ? 's' : ''} do Passe de Temporada`,
+            username: 'Poke Idle World',
+            embeds: [{
+                title: `Passe de Temporada: ${n} recompensa${n > 1 ? 's' : ''} resgatada${n > 1 ? 's' : ''}`,
+                description: (who ? `Conta: ${who}\n` : '') + linhas.slice(0, 25).join('\n') + (linhas.length > 25 ? `\n… e mais ${linhas.length - 25}` : '') + (pass ? `\nNível do passe: ${fmtNum(pass.level)}/${fmtNum(pass.total)}` : '') + `\nEm ${new Date().toLocaleString('pt-BR')}`,
+                color: 0x57f287,
+            }],
+        }, { evento: 'passe-resgate', niveis: got.map(g => g.level) });
     }
 
     // ---- Breeding automático: subir a quality de um Pokémon de IV alto cruzando com comida mais fraca (v3.29.0) ----
@@ -13920,10 +14062,10 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             }
             case 'treino': {
                 const nivel = d.routeEnabled || (Number(d.levelAlertAt) || 0) > 0;
-                if (!(nivel || d.dailyEnabled || d.giftEnabled || d.evolveEnabled || d.slotEnabled)) return 'off';
+                if (!(nivel || d.dailyEnabled || d.giftEnabled || d.passEnabled || d.evolveEnabled || d.slotEnabled)) return 'off';
                 if (d.routeEnabled && (!rota.length || (Number(cfg.routeStage) || 0) >= rota.length)) return 'warn';
                 if (nivel && !(d.webhookLevel || '').trim()) return 'warn';
-                if ((d.routeEnabled || d.dailyEnabled || d.giftEnabled || d.evolveEnabled || d.slotEnabled) && !temAlertas) return 'warn'; // troca de hunt, daily, gift, evolução e slot machine avisam em Alertas
+                if ((d.routeEnabled || d.dailyEnabled || d.giftEnabled || d.passEnabled || d.evolveEnabled || d.slotEnabled) && !temAlertas) return 'warn'; // troca de hunt, daily, gift, evolução e slot machine avisam em Alertas
                 return 'on';
             }
             case 'profissao':
@@ -13985,7 +14127,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             `Codex: ${codexOn(d) ? `queima ${codexSpecies(d).length ? codexSpecies(d).join(', ') : 'todas as espécies'} até ${CODEX_LEVEL_NAMES[codexGoal(d)]}${codexMaxQ(d) ? `, qualidade < ${codexMaxQ(d)}` : ''}` : 'desligado'}`,
             `Mercado: ${d.marketEnabled ? (marketList(d).length ? `${marketList(d).filter(marketEntryDone).length}/${marketList(d).length} pedidos, a cada ${marketEveryRange(d).min}${marketEveryRange(d).max > marketEveryRange(d).min ? `–${marketEveryRange(d).max}` : ''} min${marketKeepGold(d) ? `, reserva ${marketKeepGold(d).toLocaleString('pt-BR')} gold` : ''}${marketKeepDiamonds(d) ? `, reserva ${marketKeepDiamonds(d)} diamonds` : ''}${d.marketToFamily ? ', comprado → família' : ''}` : 'sem pedido') : 'desligado'}${d.marketFlipEnabled ? ` · revenda ${marketFlipReady(d) ? `de ${d.marketFlipItem}` : 'incompleta'}` : ''}`,
             (fastBuyList(d).length || fastBuyDiamondQty(d)) ? `Fast Buy: ${fastBuyOrders(d).length} pedido(s) pelo botão, padrão ${fastBuyDefaultCur(d) === 'DIAMONDS' ? 'diamantes' : 'gold'}${d.fastBuyRepeat ? ', repete em toda viagem' : ''}` : '',
-            `Treino: ${[d.routeEnabled && rota.length ? (st >= rota.length ? 'rota concluída' : `rota${cfg.routeName ? ` "${cfg.routeName}"` : ''} ${st + 1}/${rota.length}`) : ((Number(d.levelAlertAt) || 0) ? `nível ${d.levelAlertAt}${d.levelSwap ? ' + troca' : ''}` : ''), d.dailyEnabled ? (d.dailyAuto ? `daily sozinha (${dailyAreas(d).join('+')})` : 'daily') : '', d.giftEnabled ? 'gift' : '', d.evolveEnabled ? 'evolução' : '', d.slotEnabled ? 'slot machine' : ''].filter(Boolean).join(' + ') || 'desligado'}`,
+            `Treino: ${[d.routeEnabled && rota.length ? (st >= rota.length ? 'rota concluída' : `rota${cfg.routeName ? ` "${cfg.routeName}"` : ''} ${st + 1}/${rota.length}`) : ((Number(d.levelAlertAt) || 0) ? `nível ${d.levelAlertAt}${d.levelSwap ? ' + troca' : ''}` : ''), d.dailyEnabled ? (d.dailyAuto ? `daily sozinha (${dailyAreas(d).join('+')})` : 'daily') : '', d.giftEnabled ? 'gift' : '', d.passEnabled ? 'passe' : '', d.evolveEnabled ? 'evolução' : '', d.slotEnabled ? 'slot machine' : ''].filter(Boolean).join(' + ') || 'desligado'}`,
             `Profissão: ${[d.catchRouteEnabled ? `rota de captura (${(Array.isArray(d.catchRouteAreas) && d.catchRouteAreas.length ? d.catchRouteAreas : ['kanto']).join('+')}${Number(d.catchRouteMaxLevel) ? ` até lv ${d.catchRouteMaxLevel}` : ''}${d.catchRouteAuto ? ', bola auto' : ''})` : '', d.clanEnabled ? `clã ${clanName(d.clanKey)}${d.clanRoute ? ' + caça' : ''}` : '', profOn(d) ? `profissão ${[d.profRankupEnabled ? 'rank up' : '', d.profRoute ? 'caça' : ''].filter(Boolean).join(' + ')}` : ''].filter(Boolean).join(' + ') || 'desligada'}`,
             `Breeding: ${d.breedEnabled ? `${breedActiveLines(d).length} ${breedActiveLines(d).length === 1 ? 'linhagem' : 'linhagens'}${d.breedDouble ? ' + dobrar' : ''}${d.breedFoodBreed ? ' + cria comida' : ''}` : 'desligado'}`,
             `Guild: ${[guildDonateWanted(d) > 0 ? `doa ${guildN(guildDonateWanted(d))}/dia` : '', d.guildTributeEnabled ? 'tributo' : '', d.guildFarmTribute ? 'farma tributo' : '', d.guildHuntEnabled ? 'caça' : '', d.guildFishEnabled ? 'pesca' : '', d.guildRegionKill ? 'daily da região' : '', guildRouteOn(d) ? `ordem ${guildOrderText(d)}` : '', d.guildAlerts ? 'avisos' : ''].filter(Boolean).join(' + ') || 'desligada'}`,
@@ -14237,6 +14379,13 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <label class="dn-field"><span>No Gift Center</span><select id="pg-dn-gift-center" class="dn-select"><option value="daily">entregar só o presente do dia</option><option value="all">entregar tudo que aparecer</option><option value="">não mexer (eu resgato no correio)</option></select></label>
                         <p class="dn-help">O jogo libera um presente por dia; resgatado, ele cai no Gift Center (correio 🎁) e precisa de um segundo resgate para chegar à conta. O script lê o calendário a cada 30 min, resgata o do dia e entrega pelo Gift Center conforme a opção acima. Boosts começam a contar na hora em que são entregues. Aviso no canal de Alertas.</p>
                         <div class="dn-status"><span>🎁</span><span id="pg-dn-gift-status"></span></div>
+                    </div>
+                    <div class="dn-section">
+                        <h3>Passe de Temporada</h3>
+                        <label class="dn-toggle"><input id="pg-dn-pass" type="checkbox"><span class="sw"></span>Resgatar as recompensas grátis sozinho <span class="dn-hint">(todo nível alcançado)</span></label>
+                        <label class="dn-toggle"><input id="pg-dn-pass-premium" type="checkbox"><span class="sw"></span>Também a trilha premium <span class="dn-hint">(só se a conta já tiver o passe premium)</span></label>
+                        <p class="dn-help">O script lê o Passe de Temporada a cada 20 min e resgata, nível por nível, as recompensas grátis dos níveis já alcançados (o mesmo botão "Resgatar" da janela do jogo). Nunca compra nada: dobrar, pular, recuperar dia e trocar missão ficam com você. Aviso no canal de Alertas.</p>
+                        <div class="dn-status"><span>🎟️</span><span id="pg-dn-pass-status"></span></div>
                     </div>
                     <div class="dn-section">
                         <h3>Evolução</h3>
@@ -14709,6 +14858,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 dailyAuto: $('#pg-dn-daily-auto').checked,
                 dailyAreas: [...panel.querySelectorAll('.pg-dn-daily-area:checked')].map(c => c.value),
                 giftEnabled: $('#pg-dn-gift').checked,
+                passEnabled: $('#pg-dn-pass').checked,
+                passPremium: $('#pg-dn-pass-premium').checked,
                 evolveEnabled: $('#pg-dn-evolve').checked,
                 evolveFromDepot: $('#pg-dn-evolve-depot').checked,
                 evolveFromFamily: $('#pg-dn-evolve-family').checked,
@@ -15233,6 +15384,11 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-gift-status').textContent = d.giftEnabled ? `Daily Gift: ${giftStatus(d)}` : 'Daily Gift desligado';
         }
         onGiftChange = () => { if (!panel.hidden) renderGift(); };
+        function renderPass() {
+            const d = current();
+            $('#pg-dn-pass-status').textContent = d.passEnabled ? `Passe: ${passStatus(d)}` : 'Passe de Temporada desligado';
+        }
+        onPassChange = () => { if (!panel.hidden) renderPass(); };
         function renderEvolve() {
             const d = current();
             $('#pg-dn-evolve-status').textContent = `Evolução${d.evolveEnabled ? '' : ' (desligada)'}: ${evolveStatus(d)}`;
@@ -15938,7 +16094,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // ---- preencher e redesenhar tudo ----
         function renderLive() {
-            renderChannels(); renderQuality(); renderBalls(); renderSupply(); renderHeal(); renderIdle(); renderMarket(); renderFastBuy(); renderHold(); renderSellCount(); renderPokeSell(); renderCodex(); renderRoute(); renderDaily(); renderGift(); renderEvolve(); renderSlot(); renderBoss(); renderInv(); renderRaid(); renderDungeon(); renderBreed(); renderGuild(); renderFarm(); renderCatch(); renderClan(); renderDeposit(); renderTrip(); renderState();
+            renderChannels(); renderQuality(); renderBalls(); renderSupply(); renderHeal(); renderIdle(); renderMarket(); renderFastBuy(); renderHold(); renderSellCount(); renderPokeSell(); renderCodex(); renderRoute(); renderDaily(); renderGift(); renderPass(); renderEvolve(); renderSlot(); renderBoss(); renderInv(); renderRaid(); renderDungeon(); renderBreed(); renderGuild(); renderFarm(); renderCatch(); renderClan(); renderDeposit(); renderTrip(); renderState();
         }
         function fill() {
             $('#pg-dn-hook').value = cfg.webhookUrl;
@@ -16032,6 +16188,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-daily-auto').checked = Boolean(cfg.dailyAuto);
             for (const c of panel.querySelectorAll('.pg-dn-daily-area')) c.checked = dailyAreas().includes(c.value);
             $('#pg-dn-gift').checked = Boolean(cfg.giftEnabled);
+            $('#pg-dn-pass').checked = Boolean(cfg.passEnabled);
+            $('#pg-dn-pass-premium').checked = Boolean(cfg.passPremium);
             $('#pg-dn-evolve').checked = Boolean(cfg.evolveEnabled);
             $('#pg-dn-evolve-depot').checked = cfg.evolveFromDepot !== false;
             $('#pg-dn-evolve-family').checked = cfg.evolveFromFamily !== false;
@@ -16196,6 +16354,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const recargaAntes = JSON.stringify([cfg.reloadEnabled, cfg.reloadEveryMin, cfg.reloadEveryMaxMin]);
             const dailyAntes = JSON.stringify([cfg.dailyEnabled, cfg.dailyClaim, cfg.dailyReturnSlug, cfg.dailyAuto, cfg.dailyAreas]);
             const giftAntes = JSON.stringify([cfg.giftEnabled, cfg.giftCenterMode]);
+            const passAntes = JSON.stringify([cfg.passEnabled, cfg.passPremium]);
             const slotAntes = JSON.stringify([cfg.slotEnabled, cfg.slotWanted]);
             const gymAntes = JSON.stringify([cfg.gymEnabled, cfg.gymBonus, cfg.gymRedo]);
             const invAntes = JSON.stringify([cfg.invJennyEnabled, cfg.invJennyOffer, cfg.invJennyKeep]);
@@ -16247,6 +16406,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             if (JSON.stringify([cfg.reloadEnabled, cfg.reloadEveryMin, cfg.reloadEveryMaxMin]) !== recargaAntes) scheduleReload(); // faixa mudou: sorteia de novo
             if (JSON.stringify([cfg.dailyEnabled, cfg.dailyClaim, cfg.dailyReturnSlug, cfg.dailyAuto, cfg.dailyAreas]) !== dailyAntes) { dailyPickTried = 0; scheduleDailyCheck(500); } // daily mudou: lê a missão já (e pode escolher de novo)
             if (JSON.stringify([cfg.giftEnabled, cfg.giftCenterMode]) !== giftAntes) { giftFetchedAt = 0; scheduleGiftCheck(500); } // gift mudou: lê o calendário já
+            if (JSON.stringify([cfg.passEnabled, cfg.passPremium]) !== passAntes) { passFetchedAt = 0; passFailedAt = 0; schedulePassCheck(800); } // v3.90.0: passe mudou: lê já
             if (JSON.stringify([cfg.slotEnabled, cfg.slotWanted]) !== slotAntes) { // slot machine mudou: rearma e relê a máquina já
                 slotFailedAt = 0;
                 for (const k of Object.keys(slotTriedAt)) delete slotTriedAt[k];
@@ -16479,6 +16639,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 `viagem ${cfg.tripEveryMin}${cfg.tripEveryMaxMin > cfg.tripEveryMin ? `–${cfg.tripEveryMaxMin}` : ''} min (${cfg.tripCity})`,
                 `${Object.keys(cfg.routes || {}).length} rotas de treino${cfg.routeName ? ` (ativa: ${cfg.routeName})` : ''}`,
                 `captura ${cfg.catchRouteEnabled ? 'ligada' : 'desligada'}`, `daily ${cfg.dailyEnabled ? (cfg.dailyAuto ? 'sozinha' : 'ligada') : 'desligada'}`,
+                `passe ${cfg.passEnabled ? (cfg.passPremium ? 'ligado + premium' : 'ligado') : 'desligado'}`,
                 `gift ${cfg.giftEnabled ? ({ daily: 'ligado', all: 'ligado + Gift Center todo', '': 'ligado, fica no correio' })[giftCenterMode(cfg)] : 'desligado'}`,
                 `clã ${cfg.clanEnabled ? `${clanName(cfg.clanKey)}${cfg.clanRoute ? ' + caça' : ''}` : 'desligado'}`,
                 `guardar: ${[familyList(cfg).length ? `${familyList(cfg).length} itens → família` : '', cfg.depositItems ? `drops → ${cfg.depositItems === 'depot' ? 'Depot' : 'família'}` : '', cfg.depositPokes ? 'Pokémon → família' : ''].filter(Boolean).join(', ') || 'desligado'}${dropsVindos.length ? ` (${dropsVindos.length} drops conhecidos)` : ''}`,
@@ -16614,6 +16775,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     setInterval(reloadTick, RELOAD_CHECK_MS);
     setInterval(dailyTick, DAILY_CHECK_MS);
     setInterval(giftTick, GIFT_TICK_MS);
+    setInterval(passTick, PASS_TICK_MS);
     setInterval(slotTick, SLOT_TICK_MS);
     setInterval(gymTick, GYM_TICK_MS);   // v3.45.0: ginásios (plano por prazo; desafio/resgate só na viagem)
     setInterval(breedTick, BREED_TICK_MS);
@@ -16647,6 +16809,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     if (profOn()) setTimeout(profTick, 9000);   // v3.52.0: lê a profissão logo na carga (REST)
     if (cfg.dailyEnabled) scheduleDailyCheck(5000); // lê a missão do dia logo na carga (REST, não depende do socket)
     if (cfg.giftEnabled) scheduleGiftCheck(10000);  // Daily Gift: lê o calendário e resgata logo na carga (REST)
+    if (cfg.passEnabled) schedulePassCheck(14000);  // v3.90.0 Passe de Temporada: resgata o que já estiver liberado (REST)
 
     console.log(TAG, `v${VERSION} ativo.`, 'Watch list:', cfg.watchList.join(', ') || '(vazia)',
         '| toda captura:', cfg.notifyEveryCapture, '| shiny:', cfg.notifyShiny,
@@ -16661,6 +16824,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         '| rota:', routeActive() ? routeStatus() : 'não',
         '| captura:', cfg.catchRouteEnabled ? `${catchAreas().join('+')}${cfg.catchRouteMaxLevel ? ` até lv ${cfg.catchRouteMaxLevel}` : ''}${cfg.catchRouteAuto ? ' + bola' : ''}` : 'não',
         '| daily:', cfg.dailyEnabled ? `${cfg.dailyAuto ? `sozinha (${dailyAreas().join('+')}), ` : ''}volta para ${dailyReturnTarget() || 'a hunt anterior'}${cfg.dailyClaim ? ' + resgate' : ''}` : 'não',
+        '| passe:', cfg.passEnabled ? (cfg.passPremium ? 'grátis + premium' : 'grátis') : 'não',
         '| gift:', cfg.giftEnabled ? `sim (Gift Center: ${giftCenterMode() || 'não mexe'})` : 'não',
         '| auto boss:', bossOn() ? `retoma${cfg.bossResumeOnLoss ? ' (até após derrota)' : ''}` : 'não',
         '| guild:', guildOn() ? [guildDonateWanted() > 0 ? `doa ${guildDonateWanted()}/dia` : '', cfg.guildTributeEnabled ? 'tributo' : '', cfg.guildFarmTribute ? 'farma tributo' : '', cfg.guildHuntEnabled ? 'caça' : '', cfg.guildFishEnabled ? 'pesca' : '', cfg.guildRegionKill ? 'daily da região' : '', guildRouteOn() ? `ordem ${guildOrderText()}` : '', cfg.guildAlerts ? 'avisos' : ''].filter(Boolean).join(' + ') : 'não',

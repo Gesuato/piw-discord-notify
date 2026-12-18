@@ -612,3 +612,17 @@ fxHit2, fxHitDelayMs, dmgDelayMs, fxAt{ col, row }, shakeMs, shakeDelayMs }`. `s
 traz `hp`, `maxHp`, `dead`, `speciesId`, `name`); `slot -1` = acerto no nosso Pokémon (`src` = invocação que bateu). Golpe de TM
 (área) vem com `fx` e `dmgDelayMs` e gera um acerto por selvagem no mesmo frame. A tela usa `move`/`amount`/`eff`/`crit` nos números
 que sobem na tela.
+
+## Passe de Temporada (Season Pass)
+
+Levantado no bundle em 18/12/2026 (janela `m1`, classes `bp2-*`, i18n `window.seasonPass.*`); só REST, nada pelo socket. Formato ainda
+não visto no log (`passe-campos`).
+
+- `GET /api/game/season-pass` (a loja de diamantes usa `?lite=1`) → `{ serverNow, level, points, ppPerLevel, premium, levels[{ level, reached,
+  milestone, freeClaimed, premClaimed, free[{ kind, label, looktype?, special? }], prem[...] }], today{ doubleBought, skipsUsed, skipsMax },
+  weekly{ mission }, recover[{ dayKey, dayIndex, remainingPp, price }], prices{ recover, weeklyReroll }, ballOffers[{ sellUntil }],
+  premiumPriceBrl, … }`.
+- `POST /api/game/season-pass` com `action`: `claim { level, premium }` (botão "Resgatar" de cada nível, grátis ou premium), `reroll { dayKey,
+  setIndex, idx }`, `reroll-weekly`, `buy-double`, `buy-skip`, `recover { dayKey }` (as quatro últimas custam diamantes). Resposta = o estado
+  inteiro (+ `ticketWon`). Depois a tela dispara `pw:boosts-changed`, `pw:mail-badge` e, no claim, `pw:invasion-energy`; `pw:pass-changed`
+  faz a janela reler.
