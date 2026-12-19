@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.90.0
+// @version      3.90.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.90.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.90.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -111,7 +111,8 @@
         dailyAuto: false,       // v3.16.0: fazer a daily sozinho (escolhe missão e Pokémon do time, vai e volta)
         giftEnabled: false,     // v3.24.0 Daily Gift: resgatar o presente do dia (calendário de 28 dias) sozinho
         giftCenterMode: 'daily', // ...e no Gift Center (correio): 'daily' = entregar só o do dia | 'all' = tudo que aparecer | '' = não mexer
-        passEnabled: false,     // v3.90.0 Passe de Temporada: resgatar sozinho as recompensas grátis dos níveis alcançados
+        passEnabled: true,      // v3.90.0 Passe de Temporada: resgatar sozinho as recompensas grátis dos níveis alcançados (v3.90.1: LIGADO por padrão)
+        passDefaultOn: true,    // v3.90.1: marca de migração — config sem ela (salva na v3.90.0 com o padrão desligado) liga o passe uma vez
         passPremium: false,     // ...e também as da trilha premium (só se a conta tiver o passe premium; nunca compra nada)
         evolveEnabled: false,   // v3.25.0 Evolução: quem do time chega ao nível vai à cidade (Cerulean) e evolui com as pedras da mochila
         evolveFromDepot: true,  // v3.39.0 ...pedra que falta na mochila: busca no Depot comum (POST /api/game/depot/move withdraw)
@@ -211,6 +212,9 @@
         // descarta esse valor herdado para valer o novo padrão (0 = avisar todas).
         if (!saved.cfgVersion || saved.cfgVersion < 2) delete saved.cooldownSeconds;
         delete saved.autoBuyGoldReserve; // reserva de gold removida na v3.5.0 (a pedido do usuário)
+        // v3.90.1 (pedido do usuário): resgate grátis do Passe de Temporada ligado por padrão; quem salvou na v3.90.0 (padrão
+        // desligado) é ligado UMA vez. Depois disso, desmarcar no painel vale.
+        if (saved.passDefaultOn !== true) { saved.passEnabled = true; saved.passDefaultOn = true; }
         return migrateCfg(Object.assign({}, DEFAULTS, saved));
     }
     // Rotas nomeadas (v3.9.0): cfg.route/routeStage são a rota ATIVA e cfg.routes[nome] guarda cada rota com a

@@ -32,7 +32,7 @@ const rica = {
   // v3.21.0 (refil de poções e revives)
   healBuy: true, healItemId: 203, healMin: 30, healQty: 150, reviveBuy: true, reviveItemId: 206, reviveMin: 3, reviveQty: 12, healJoyEnabled: true, cityIdleEnabled: false, cityIdleMin: 25, cityIdleHunt: 'rhyhorn',
   // v3.24.0 (Daily Gift)
-  giftEnabled: true, giftCenterMode: 'all', passEnabled: true, passPremium: true,
+  giftEnabled: true, giftCenterMode: 'all', passEnabled: true, passPremium: true, passDefaultOn: true,
   // v3.25.0 (evolução)
   evolveEnabled: true, evolveFromDepot: false, evolveFromFamily: true,
   // v3.26.0 (Poke Slot Machine)

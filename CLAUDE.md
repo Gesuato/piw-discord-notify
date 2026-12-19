@@ -385,7 +385,8 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `{ granted }`. `giftTick` a cada 1 min relê a cada 30 min (5 min enquanto não liberou), resgata e entrega pelo Gift Center
   o do dia (mesmo `label`) ou tudo; '' = deixa no correio (boosts começam a contar na entrega). Aviso em `alert`;
   logs `gift`, `gift-resgate`, `gift-center`, `gift-erro`. Teste: `node test/gift.test.js` (`loadGiftModule`).
-- Passe de Temporada (v3.90.0, aba Treino → Passe de Temporada, `cfg.passEnabled` + `cfg.passPremium`; módulo `// ---- Passe de Temporada`
+- Passe de Temporada (v3.90.0, aba Treino → Passe de Temporada, `cfg.passEnabled` (v3.90.1: LIGADO por padrão, pedido do usuário; `loadCfg` liga 1x
+  config sem `passDefaultOn`) + `cfg.passPremium`; módulo `// ---- Passe de Temporada`
   entre o Daily Gift e o Breeding; bundle de 18/12/2026, formato ainda NÃO visto no log — `passe-campos`): pedido do usuário ("resgatar a
   recompensa do passe de batalha grátis automaticamente"). Só REST: `GET /api/game/season-pass` → `{ serverNow, level, points, ppPerLevel,
   premium, levels[{ level, reached, milestone, freeClaimed, premClaimed, free[{ kind, label, looktype? }], prem[] }], today, weekly, prices, … }`;
