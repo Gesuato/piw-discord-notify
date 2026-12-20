@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.90.1
+// @version      3.90.2
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.90.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.90.2';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -4546,10 +4546,14 @@
         const ownFood = own ? breedFoodLine(own) : null;
         const outra = breedUnits(d).find(u => u !== ownFood && u.id && String(u.id) === String(p.id));
         if (outra) return breedUnitInfo(outra, d).food ? 'é comida em criação de outra linhagem' : 'é quem sobe de outra linhagem';
-        const r = breedFoodReasonQ(p, trunk, d);
+        // v3.90.2: quem é cruzado é a comida em criação (unidade `food` de uma linhagem, ou candidato a virar comida marcado com
+        // `criacao`) — ela tem IV baixo de propósito, e o filho herda o IV de quem tem MAIOR quality (o checklist da cotação confere);
+        // por isso a comida DELA pode ter IV maior (só a quality precisa ser menor)
+        const criacao = Boolean(trunk.criacao) || Boolean(own && breedUnitInfo(own, d).food);
+        const r = breedFoodReasonQ(p, trunk, d, criacao);
         return r && ownFood && String(ownFood.id) === String(p.id) ? `comida em criação, ainda não serve: ${r}` : r;
     }
-    function breedFoodReasonQ(p, trunk, d) {
+    function breedFoodReasonQ(p, trunk, d, criacao) {
         if (Number(p.speciesId) !== trunk.speciesId) return 'outra espécie';
         if (p.team || p.leader) return 'no time';
         if (p.starter) return 'inicial';
@@ -4561,7 +4565,7 @@
         if (!Number.isFinite(q) || !Number.isFinite(iv)) return 'sem IV/quality';
         if (q >= trunk.quality - BREED_Q_EPS) return `Q ${breedQ(q)} não é menor que ${breedQ(trunk.quality)}: nunca`;
         if (q < trunk.quality - BREED_Q_GAP - BREED_Q_EPS) return `Q ${breedQ(q)} longe demais (o jogo exige até 0,15 abaixo)`;
-        if (iv >= trunk.ivTotal) return `IV ${iv} não é menor que ${trunk.ivTotal}: nunca`;
+        if (iv >= trunk.ivTotal && !criacao) return `IV ${iv} não é menor que ${trunk.ivTotal}: nunca`;
         const max = breedFoodIvMax(d);
         if (max > 0 && iv >= max) return `IV ${iv} ≥ ${max}: poupado`;
         return null;
@@ -4619,7 +4623,7 @@
         const out = [];
         const add = (p, origem) => {
             const motivo = breedFoodTrunkReason(p, trunk, d);
-            const t = motivo ? null : Object.assign(breedPokeView(p), { origem });
+            const t = motivo ? null : Object.assign(breedPokeView(p), { origem, criacao: true });
             const propria = t ? breedFoodPick(t, d) : null;
             out.push({ id: String(p.id ?? ''), name: p.name || '?', quality: Number(p.quality), ivTotal: Number(p.ivTotal), level: Number(p.level) || 0, origem, motivo: motivo || (propria ? null : 'sem comida própria que sirva'), propria, geracoes: breedFoodGens(Number(p.quality), trunk) });
         };

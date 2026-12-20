@@ -378,6 +378,18 @@ function fakeApi(opts) {
         assert(cands.f175 === null && cands.f170 === null && /não ficaria abaixo de 150/.test(cands.iv160) && /sem comida própria/.test(cands.ff160) && /sem comida própria/.test(cands.lixo), 'quem pode virar comida: ' + JSON.stringify(cands));
         const pick = api.breedFoodTrunkPick(t);
         assert(pick.id === 'f175' && pick.geracoes === 6 && pick.propria.id === 'ff160', 'escolhe o de maior quality abaixo da faixa, ~6 gerações até 1,81, comida própria ff160: ' + JSON.stringify(pick));
+        // v3.90.2: a comida da comida em criação pode ter IV MAIOR (o filho herda o IV de quem tem maior quality); o teto segue valendo
+        {
+            const HI = P({ id: 'hi140', quality: 1.65, ivTotal: 140 }), TETO = P({ id: 'hi150', quality: 1.66, ivTotal: 150 });
+            const boxHi = [LIDER, ALTO, F, HI, TETO];
+            const mh = loadBreedModule({ breedEnabled: true, breedLines: [{ id: 'alto', gen: 0, food: { id: 'f175', name: 'Donphan', speciesId: 232, gen: 0 } }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false, breedFoodBreed: true }, { api: fake.api, pokes: boxHi });
+            const ft = mh.api.breedTrunk(mh.cfg.breedLines[0].food);
+            assert(mh.api.breedFoodReason(HI, ft) === null, 'comida em criação aceita comida de IV maior: ' + mh.api.breedFoodReason(HI, ft));
+            assert(/poupado/.test(mh.api.breedFoodReason(TETO, ft)), 'teto do IV segue valendo: ' + mh.api.breedFoodReason(TETO, ft));
+            const fNormal = Object.assign({}, ft, { id: 'outro' });
+            mh.cfg.breedLines[0].food = null;
+            assert(/não é menor que 126/.test(mh.api.breedFoodReason(HI, fNormal)), 'quem sobe normal continua exigindo IV menor: ' + mh.api.breedFoodReason(HI, fNormal));
+        }
         const IV149 = P({ id: 'iv149', quality: 1.7, ivTotal: 149 });
         const dobrar = loadBreedModule(Object.assign({}, cfg, { breedDouble: true }), { api: fake.api, pokes: box });
         assert(api.breedFoodTrunkReason(IV149, t) === null && /IV 149 não ficaria abaixo de 150 \(dobrar pode dar \+1\)/.test(dobrar.api.breedFoodTrunkReason(IV149, t)), 'dobrar: margem de 1 no IV de quem vira comida: ' + dobrar.api.breedFoodTrunkReason(IV149, t));
