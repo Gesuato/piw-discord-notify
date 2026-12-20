@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.90.4
+// @version      3.90.5
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.90.4';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.90.5';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -5016,7 +5016,9 @@
             if (!trunk) { motivos.push(`${line.name || line.id}: não está no box (lista ainda não lida?)`); continue; }
             if (breedLineDone(line)) { breedLineConcluded(line, trunk); continue; }   // v3.57.0: chegou ao teto de quality — não cruza mais (não é "parado")
             if (trunk.team || trunk.starter || trunk.shiny) { motivos.push(`${trunk.name}: no time, inicial ou shiny não cruza`); continue; }
-            const food = breedFoodPick(trunk);
+            // v3.90.5: duas linhagens da mesma espécie (ex.: as duas criando comida) não escolhem a MESMA comida no mesmo plano
+            const usados = new Set(Object.values(breedPlanned).map(p => String(p?.foodId ?? '')));
+            const food = breedFoodList(trunk).find(f => !f.motivo && !usados.has(f.id)) || null;
             if (food) {
                 const m = await planeja(line, trunk, food, trunk.name);
                 if (m) { motivos.push(m); continue; }
@@ -5058,7 +5060,8 @@
             if (!ft) return 'quem vira comida não está no box';
         }
         if (ft.team || ft.starter || ft.shiny) return `${ft.name}: no time, inicial ou shiny não cruza`;
-        const ffood = breedFoodPick(ft);
+        const usados = new Set(Object.values(breedPlanned).map(p => String(p?.foodId ?? '')));   // v3.90.5
+        const ffood = breedFoodList(ft).find(f => !f.motivo && !usados.has(f.id)) || null;
         if (!ffood) return `${ft.name} (Q ${breedQ(ft.quality)}, IV ${ft.ivTotal}) não tem comida própria que sirva`;
         const m = await planeja(fu, ft, ffood, `comida ${ft.name}`);
         if (m) return m;

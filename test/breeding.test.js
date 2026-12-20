@@ -393,6 +393,17 @@ function fakeApi(opts) {
             const ml = loadBreedModule({ breedEnabled: true, breedLines: [{ id: 'f175', gen: 0, foodLine: true }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false }, { api: fake.api, pokes: boxHi });
             const lt = ml.api.breedTrunk(ml.cfg.breedLines[0]);
             assert(ml.api.breedFoodReason(HI, lt) === null && ml.api.breedFoodPick(lt)?.id === 'hi140', 'linhagem de comida aceita IV maior: ' + ml.api.breedFoodReason(HI, lt));
+            // v3.90.5: duas linhagens "cria comida" da mesma espécie não pegam a mesma comida
+            {
+                const A = P({ id: 'ca', quality: 1.80, ivTotal: 126 }), B = P({ id: 'cb', quality: 1.79, ivTotal: 126 });
+                const K1 = P({ id: 'k1', quality: 1.70, ivTotal: 130 }), K2 = P({ id: 'k2', quality: 1.71, ivTotal: 140 });
+                const bx = [LIDER, A, B, K1, K2];
+                const fk = fakeApi({ box: Object.fromEntries(bx.map(p => [p.id, p])), have: 40 });
+                const m2 = loadBreedModule({ breedEnabled: true, breedLines: [{ id: 'ca', gen: 0, foodLine: true }, { id: 'cb', gen: 0, foodLine: true }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false, breedMaxQ: 1.88 }, { api: fk.api, pokes: bx });
+                await m2.api.breedTick(true);
+                const pl = m2.api.breedPlanned;
+                assert(pl.ca && pl.cb && pl.ca.foodId !== pl.cb.foodId && ['k1', 'k2'].includes(pl.ca.foodId) && ['k1', 'k2'].includes(pl.cb.foodId), 'duas linhagens de comida, comidas diferentes: ' + JSON.stringify(pl) + ' ' + JSON.stringify(m2.api.breedWait) + JSON.stringify(m2.state.logs.slice(-4)));
+            }
             ml.cfg.breedLines[0].foodLine = false;
             assert(/não é menor que 126/.test(ml.api.breedFoodReason(HI, lt)), 'sem a marcação volta a exigir IV menor');
         }
