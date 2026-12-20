@@ -289,6 +289,12 @@ function fakeApi(opts) {
         const previa = fp.api.breedFoodStatus().map(x => x.text).join('\n');
         assert(/Linhagem 1 \(Donphan Q 1\.466 IV 126 · ovo chocando, prévia contra Q 1\.466 IV 126/.test(previa) && /1 comida serve de 2 da espécie \(1 no box, 1 na família\)/.test(previa), 'prévia com ovo: ' + previa);
         assert(/✔ Donphan Q 1\.345 IV 104 lv\d+ · box/.test(previa) && /✖ Donphan Q 1\.500 IV 90 lv3 · família — Q 1\.500 não é menor/.test(previa), 'prévia lista box e família com motivo: ' + previa);
+        // v3.90.6: linhagem "cria comida" com o ovo chocando segue aceitando comida de IV maior
+        const fpc = loadBreedModule({ breedEnabled: true, breedLines: [{ eggId: 'ovo1', gen: 1, name: 'Donphan', speciesId: 232, lastQ: 1.466, lastIv: 80, foodLine: true }, null], breedFoodIvMax: 150, breedFamily: false }, { api: fake.api, pokes: [LIDER, COMIDA] });
+        const previaC = fpc.api.breedFoodStatus().map(x => x.text).join('\n');
+        assert(/✔ Donphan Q 1\.345 IV 104/.test(previaC), 'cria comida com ovo aceita IV maior: ' + previaC);
+        const fpn = loadBreedModule({ breedEnabled: true, breedLines: [{ eggId: 'ovo1', gen: 1, name: 'Donphan', speciesId: 232, lastQ: 1.466, lastIv: 80 }, null], breedFoodIvMax: 150, breedFamily: false }, { api: fake.api, pokes: [LIDER, COMIDA] });
+        assert(/✖ Donphan Q 1\.345 IV 104 .*IV 104 não é menor/.test(fpn.api.breedFoodStatus().map(x => x.text).join('\n')), 'linhagem normal com ovo segue exigindo IV menor');
         const semDados = loadBreedModule({ breedEnabled: true, breedLines: [{ eggId: 'ovo1', gen: 0, name: 'Donphan', speciesId: 232 }] }, { api: fake.api, pokes: [LIDER] });
         assert(/Linhagem 1: ovo chocando$/.test(semDados.api.breedFoodStatus()[0].text), 'sem lastQ/lastIv só diz o estado: ' + semDados.api.breedFoodStatus()[0].text);
         const off = loadBreedModule({ breedEnabled: false, breedLines: [{ id: TRONCO.id }] }, { api: fake.api, pokes: [LIDER, TRONCO, COMIDA] });

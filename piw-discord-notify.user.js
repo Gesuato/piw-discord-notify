@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.90.5
+// @version      3.90.6
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.90.5';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.90.6';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -5926,7 +5926,8 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
                 const q = Number(l.lastQ), iv = Number(l.lastIv), sp = Number(l.speciesId) || 0;
                 const estado = l.eggId ? 'ovo chocando' : (l.id ? 'quem sobe não está no box (lista não lida?)' : 'filho por identificar');
                 if (!sp || !Number.isFinite(q) || !Number.isFinite(iv)) { out.push({ text: `Linhagem ${i + 1}: ${estado}`, ok: false }); return; }
-                t = { id: '', name: l.name || '?', speciesId: sp, quality: q, ivTotal: iv };
+                // v3.90.6: linhagem "cria comida" com o ovo chocando segue aceitando comida de IV maior (sem id, `breedFoodReason` não acha a unidade)
+                t = { id: '', name: l.name || '?', speciesId: sp, quality: q, ivTotal: iv, criacao: Boolean(l.foodLine) };
                 previa = ` · ${estado}, prévia contra Q ${breedQ(q)} IV ${iv} de quem entrou no ovo`;
             }
             const lista = breedFoodList(t, d);
