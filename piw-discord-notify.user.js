@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.90.2
+// @version      3.90.3
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.90.2';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.90.3';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -5936,7 +5936,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             if (breedFoodBreedOn(d) && t.id && !servem.length) {   // v3.48.0: ninguém serve — quem pode virar comida
                 const fu = breedFoodLine(l), ft = fu ? breedTrunk(fu) : null;
                 const cands = breedFoodTrunkList(t, d), bons = cands.filter(x => !x.motivo);
-                if (fu) out.push({ text: `  🍖 comida em criação: ${ft?.name || fu.name || '?'} · geração ${Number(fu.gen) || 0} · ${fu.id ? (ft ? `Q ${breedQ(ft.quality)} IV ${ft.ivTotal}${ft.origem === 'familia' ? ' (família)' : ''}` : 'fora do box') : (fu.eggId ? 'ovo chocando' : 'filho por identificar')} · faixa a partir de Q ${breedQ(t.quality - BREED_Q_GAP)}`, ok: true });
+                if (fu) out.push({ text: `  🍖 comida em criação${fu.manual ? ' (escolhida por você)' : ''}: ${ft?.name || fu.name || '?'} · geração ${Number(fu.gen) || 0} · ${fu.id ? (ft ? `Q ${breedQ(ft.quality)} IV ${ft.ivTotal}${ft.origem === 'familia' ? ' (família)' : ''}` : 'fora do box') : (fu.eggId ? 'ovo chocando' : 'filho por identificar')} · faixa a partir de Q ${breedQ(t.quality - BREED_Q_GAP)}`, ok: true });
                 else if (bons.length) out.push({ text: `  🍖 vai virar comida: ${bons[0].name} Q ${breedQ(bons[0].quality)} IV ${bons[0].ivTotal} (${bons[0].origem === 'familia' ? 'família' : 'box'}) × comida própria Q ${breedQ(bons[0].propria.quality)} IV ${bons[0].propria.ivTotal} · faixa a partir de Q ${breedQ(t.quality - BREED_Q_GAP)} · ~${bons[0].geracoes} ${bons[0].geracoes === 1 ? 'geração' : 'gerações'} (Δ esperado 0,01)`, ok: true });
                 else out.push({ text: `  🍖 ninguém da espécie pode virar comida${cands.length ? ` — ${cands.slice(0, 3).map(x => `${x.name} Q ${breedQ(x.quality)} IV ${x.ivTotal}: ${x.motivo}`).join(' · ')}` : ''}`, ok: false });
             }
@@ -14477,6 +14477,9 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <label class="dn-toggle"><input id="pg-dn-breed-hunt-back" type="checkbox"><span class="sw"></span>Voltar para a hunt padrão assim que a comida for encontrada <span class="dn-hint">(a "Hunt padrão" de Compras → Parada na cidade; vazia = a hunt de antes, nunca invasão/Raid/boss/daily; desligado = fica na hunt da espécie caçando; desistir ou desligar a caça voltam sempre)</span></label>
                         <div class="dn-inline">Bola da caça <select id="pg-dn-breed-hunt-ball" class="dn-select"><option value="auto">A última usada (senão Poke Ball)</option>${Object.entries(BALL_NAMES).map(([id, n]) => `<option value="${id}">${n}</option>`).join('')}<option value="off">Não jogar (Auto-Catch do jogo)</option></select> · desiste por 6 h depois de <input id="pg-dn-breed-hunt-max" class="dn-input dn-input--sm" type="number" min="0" max="5000"> capturas sem servir <span class="dn-hint">(0 = nunca desiste)</span></div>
                         <div class="dn-inline">Só vira comida quem já tem quality a partir de <input id="pg-dn-breed-foodminq" class="dn-input dn-input--sm" type="number" min="0" step="0.01" placeholder="0 = qualquer"> <span class="dn-hint">(ex.: 1,7 — quem está abaixo não é escolhido para virar comida; evita gastar gold e stones subindo um Q baixo por dezenas de gerações)</span></div>
+                        <label class="dn-field"><span>Comida em criação · linhagem 1</span><select id="pg-dn-breed-f1" class="dn-select"></select></label>
+                        <label class="dn-field"><span>Comida em criação · linhagem 2</span><select id="pg-dn-breed-f2" class="dn-select"></select></label>
+                        <p class="dn-help">Automático = o script escolhe quem vira comida (maior quality abaixo da faixa). Escolher um Pokémon aqui (e Salvar) faz ELE virar a comida em criação daquela linhagem — vale com "Criar comida quando nenhuma servir" ligado e quem sobe sem comida que sirva. A comida da comida em criação só precisa de quality menor (até 0,15 abaixo): o IV pode ser maior, porque o filho herda o IV de quem tem a maior quality.</p>
                         <div class="dn-status col" id="pg-dn-breed-food"></div>
                         <div class="dn-row"><button type="button" class="dn-btn dn-btn--sm" id="pg-dn-breed-copyreq" title="Copia o pedido de comida desta conta para colar na conta que captura.">📋 Copiar pedido de comida</button></div>
                         <p class="dn-help">O jogo só aceita par com até 0,15 de diferença de quality. Shiny, time, inicial, Ditto, travado e anunciado no mercado nunca viram comida. Usa primeiro a comida mais fraca que serve (a de quality baixa deixa de servir quando quem sobe cresce). A lista acima vem do último frame do box e da última leitura da família (botão ↻ acima); com quem sobe dentro do ovo ela é uma prévia. "Criar comida": quando quem sobe passa de uma quality que captura nenhuma alcança (ex.: Q 1,96 só come Q 1,81–1,96), o script escolhe o melhor da espécie abaixo da faixa (IV menor que o de quem sobe, porque o filho herda o IV dele) e sobe a quality dele com comida própria até servir; quem sobe espera parado e come o resultado. Quem vira comida e a faixa dele também ficam fora da venda. Desde 26/10/2026 o jogo só cota e cruza quem está na aba <b>Breeding Box</b> do Depósito: na viagem o script separa quem sobe e a comida lá antes de cotar (quem está na Breeding Box não é vendido nem vai para a família; os filhotes nascem lá).</p>
@@ -14831,7 +14834,24 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 if (o && !o.id && o.pendingChild) return Object.assign(o, { id: v, pendingChild: null, gen: (Number(o.gen) || 0) + 1 });
                 const p = lastPokesList.find(x => x && String(x.id) === v);
                 return { id: v, gen: 0, name: p?.name || null, speciesId: Number(p?.speciesId) || null };
-            });
+            }).map((r, i) => readBreedFood(r, i + 1));
+        }
+        // v3.90.3: comida em criação escolhida no menu. 'auto' solta a escolha manual (o script escolhe); 'keep' = ovo/filho da comida
+        // em andamento (menu travado); id = esse Pokémon vira a comida em criação (geração 0, `manual: true`).
+        function readBreedFood(r, n) {
+            const sel = $(`#pg-dn-breed-f${n}`);
+            if (!r || !sel || !sel.dataset.ready) return r;
+            const fv = sel.value || 'auto';
+            if (fv === 'keep') return r;
+            const fu = breedFoodLine(r);
+            if (fv === 'auto') { if (fu && fu.manual && fu.id) r.food = null; return r; }
+            if (fu && fu.id && String(fu.id) === fv) return r;
+            if (String(r.id || '') === fv) return r;
+            const box = lastPokesList.find(x => x && String(x.id) === fv);
+            const p = box || (lastFamilyDepot.pokes || []).find(x => x && String(x.id) === fv);
+            if (!p) return r;
+            r.food = { id: fv, name: p.name || null, speciesId: Number(p.speciesId) || null, gen: 0, q0: Number(p.quality), iv0: Number(p.ivTotal), familia: !box, manual: true };
+            return r;
         }
         function readForm() {
             const { route, linhasRuins } = readRoute();
@@ -15558,6 +15578,42 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 sel.value = want;
                 sel.dataset.ready = '1';
             }
+            for (const n of [1, 2]) renderBreedFoodSelect(n, lines[n - 1] && typeof lines[n - 1] === 'object' ? lines[n - 1] : null);
+        }
+        // v3.90.3: menu da comida em criação da linhagem n (candidatos da espécie de quem sobe escolhido no menu ao lado)
+        function renderBreedFoodSelect(n, line) {
+            const fsel = $(`#pg-dn-breed-f${n}`);
+            if (!fsel) return;
+            const atual = fsel.dataset.ready ? fsel.value : null;
+            const tid = $(`#pg-dn-breed-l${n}`).value || '';
+            const tp = lastPokesList.find(x => x && String(x.id) === tid);
+            const fu = line && line.id && String(line.id) === tid ? breedFoodLine(line) : null;
+            const ft = fu && fu.id ? breedTrunk(fu) : null;
+            const lbl = (c) => `${c.name} · Q ${Number(c.quality).toFixed(3)} · IV ${c.ivTotal}/${IV_MAX} · ${c.origem === 'familia' ? 'família' : 'box'}`;
+            if (fu && !fu.id) {   // ovo da comida chocando / filho por identificar: não troca no meio
+                fsel.innerHTML = `<option value="keep">🥚 ${breedEsc(fu.name || 'comida')} ${fu.eggId ? 'chocando' : 'filho por identificar'} (geração ${(Number(fu.gen) || 0) + 1})</option>`;
+                fsel.value = 'keep'; fsel.disabled = true; fsel.dataset.ready = '1';
+                return;
+            }
+            fsel.disabled = !tp;
+            const html = [`<option value="auto">Automático${fu && !fu.manual && ft ? ` (agora: ${breedEsc(lbl(Object.assign({}, ft, { origem: ft.origem })))})` : ' (o script escolhe)'}</option>`];
+            const ids = new Set();
+            if (fu && fu.manual && fu.id) {
+                ids.add(String(fu.id));
+                html.push(`<option value="${breedEsc(fu.id)}">${breedEsc(ft ? lbl(ft) : `${fu.name || fu.id} (não está no box)`)} · escolhida · geração ${Number(fu.gen) || 0}</option>`);
+            }
+            if (tp) {
+                const cands = breedFoodTrunkList(breedPokeView(tp)).filter(c => !c.motivo || /sem comida própria|abaixo do piso/.test(c.motivo));
+                for (const c of cands) {
+                    if (ids.has(c.id)) continue;
+                    ids.add(c.id);
+                    html.push(`<option value="${breedEsc(c.id)}">${breedEsc(lbl(c))}${c.motivo ? ` — ${breedEsc(c.motivo)}` : ''}</option>`);
+                }
+            }
+            fsel.innerHTML = html.join('');
+            const want = atual != null && (atual === 'auto' || ids.has(atual)) ? atual : (fu && fu.manual && fu.id ? String(fu.id) : 'auto');
+            fsel.value = want;
+            fsel.dataset.ready = '1';
         }
         function renderBreed() {
             const d = current();
@@ -15634,6 +15690,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const ok = guildRequest('botão Atualizar guild');
             flash(ok ? 'Pedi o estado da guild ao jogo.' : 'Socket do jogo não rastreado.', ok ? 'info' : 'warn');
         };
+        for (const n of [1, 2]) $(`#pg-dn-breed-l${n}`).addEventListener('change', () => renderBreedFoodSelect(n, (cfg.breedLines || [])[n - 1] || null));   // v3.90.3
         $('#pg-dn-breed-refresh').onclick = () => {
             lastPokesReqAt = 0;
             const ok = sendGame({ type: 'pokes-get' });
@@ -16262,7 +16319,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-guild-order').value = guildRouteOrder(cfg).join(',');
             $('#pg-dn-farm').checked = Boolean(cfg.farmEnabled);
             $('#pg-dn-farm-list').value = farmList(cfg).map(farmLineText).join('\n');
-            for (const n of [1, 2]) delete $(`#pg-dn-breed-l${n}`).dataset.ready;   // menus refeitos a partir do cfg salvo
+            for (const n of [1, 2]) { delete $(`#pg-dn-breed-l${n}`).dataset.ready; delete $(`#pg-dn-breed-f${n}`).dataset.ready; }   // menus refeitos a partir do cfg salvo
             $('#pg-dn-gift-center').value = giftCenterMode(cfg);
             $('#pg-dn-clan').checked = Boolean(cfg.clanEnabled);
             $('#pg-dn-dep-items').value = ['depot', 'family'].includes(cfg.depositItems) ? cfg.depositItems : '';

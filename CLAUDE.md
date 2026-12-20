@@ -462,6 +462,10 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   herda o IV de quem tem maior quality e o checklist da cotação confere) — `breedFoodReason` passa `criacao` (unidade `food` ou candidato
   marcado `criacao: true` em `breedFoodTrunkList`) para `breedFoodReasonQ`; o teto `breedFoodIvMax` segue valendo. Antes a comida em
   criação, de IV baixo de propósito, quase nunca tinha "comida própria que sirva".
+  v3.90.3 (pedido do usuário: "como seleciono a de IV 88?"): menus "Comida em criação · linhagem N" (`#pg-dn-breed-f1/f2`, bloco 🍖 da aba
+  Breeding; `renderBreedFoodSelect`/`readBreedFood`). Automático = o script escolhe; um Pokémon = vira `line.food` com `manual: true`
+  (geração 0) no Salvar; candidatos = `breedFoodTrunkList` de quem sobe no menu ao lado (aceita "sem comida própria" e "abaixo do piso");
+  ovo/filho da comida em andamento trava o menu ('keep'); Automático solta a escolha manual.
   v3.51.0 (pedido do usuário em 27/10/2026: "qualidade mínima da food a ser criada, ex.: 1.7"): `cfg.breedFoodMinQ` (painel "Só vira comida
   quem já tem quality a partir de", `breedFoodMinQ(d)`, aceita vírgula, 0 = qualquer) — em `breedFoodTrunkReason` o candidato com
   quality abaixo do piso não vira comida em criação (motivo "abaixo do piso"), para não gastar gold e stones subindo um Q baixo por
