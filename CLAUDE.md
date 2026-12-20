@@ -466,6 +466,8 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   Breeding; `renderBreedFoodSelect`/`readBreedFood`). Automático = o script escolhe; um Pokémon = vira `line.food` com `manual: true`
   (geração 0) no Salvar; candidatos = `breedFoodTrunkList` de quem sobe no menu ao lado (aceita "sem comida própria" e "abaixo do piso");
   ovo/filho da comida em andamento trava o menu ('keep'); Automático solta a escolha manual.
+  v3.90.4 (conta3, 20/12/2026: o usuário sobe a PRÓPRIA comida de IV 88 como linhagem, sem quem sobe na conta): toggle "Linhagem N cria
+  comida" (`#pg-dn-breed-lf1/2` → `line.foodLine`) faz `breedFoodReason` tratar quem sobe como comida em criação (aceita comida de IV maior).
   v3.51.0 (pedido do usuário em 27/10/2026: "qualidade mínima da food a ser criada, ex.: 1.7"): `cfg.breedFoodMinQ` (painel "Só vira comida
   quem já tem quality a partir de", `breedFoodMinQ(d)`, aceita vírgula, 0 = qualquer) — em `breedFoodTrunkReason` o candidato com
   quality abaixo do piso não vira comida em criação (motivo "abaixo do piso"), para não gastar gold e stones subindo um Q baixo por

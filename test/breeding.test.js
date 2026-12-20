@@ -389,6 +389,12 @@ function fakeApi(opts) {
             const fNormal = Object.assign({}, ft, { id: 'outro' });
             mh.cfg.breedLines[0].food = null;
             assert(/não é menor que 126/.test(mh.api.breedFoodReason(HI, fNormal)), 'quem sobe normal continua exigindo IV menor: ' + mh.api.breedFoodReason(HI, fNormal));
+            // v3.90.4: linhagem marcada "cria comida" (quem sobe é a comida de IV baixo) aceita comida de IV maior
+            const ml = loadBreedModule({ breedEnabled: true, breedLines: [{ id: 'f175', gen: 0, foodLine: true }], breedFoodIvMax: 150, breedFamily: false, breedDouble: false }, { api: fake.api, pokes: boxHi });
+            const lt = ml.api.breedTrunk(ml.cfg.breedLines[0]);
+            assert(ml.api.breedFoodReason(HI, lt) === null && ml.api.breedFoodPick(lt)?.id === 'hi140', 'linhagem de comida aceita IV maior: ' + ml.api.breedFoodReason(HI, lt));
+            ml.cfg.breedLines[0].foodLine = false;
+            assert(/não é menor que 126/.test(ml.api.breedFoodReason(HI, lt)), 'sem a marcação volta a exigir IV menor');
         }
         const IV149 = P({ id: 'iv149', quality: 1.7, ivTotal: 149 });
         const dobrar = loadBreedModule(Object.assign({}, cfg, { breedDouble: true }), { api: fake.api, pokes: box });

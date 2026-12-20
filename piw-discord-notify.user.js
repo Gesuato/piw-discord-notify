@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.90.3
+// @version      3.90.4
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.90.3';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.90.4';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -4549,7 +4549,8 @@
         // v3.90.2: quem é cruzado é a comida em criação (unidade `food` de uma linhagem, ou candidato a virar comida marcado com
         // `criacao`) — ela tem IV baixo de propósito, e o filho herda o IV de quem tem MAIOR quality (o checklist da cotação confere);
         // por isso a comida DELA pode ter IV maior (só a quality precisa ser menor)
-        const criacao = Boolean(trunk.criacao) || Boolean(own && breedUnitInfo(own, d).food);
+        // v3.90.4: linhagem marcada "cria comida" (`foodLine`, quem sobe É a comida que está sendo feita) vale igual
+        const criacao = Boolean(trunk.criacao) || Boolean(own && (own.foodLine || breedUnitInfo(own, d).food));
         const r = breedFoodReasonQ(p, trunk, d, criacao);
         return r && ownFood && String(ownFood.id) === String(p.id) ? `comida em criação, ainda não serve: ${r}` : r;
     }
@@ -5927,7 +5928,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             }
             const lista = breedFoodList(t, d);
             const servem = lista.filter(f => !f.motivo);
-            out.push({ text: `Linhagem ${i + 1} (${t.name} Q ${breedQ(t.quality)} IV ${t.ivTotal}${previa}): ${servem.length} ${servem.length === 1 ? 'comida serve' : 'comidas servem'} de ${lista.length} da espécie${lista.length ? ` (${lista.filter(f => f.origem === 'box').length} no box, ${lista.filter(f => f.origem === 'familia').length} na família)` : ''}`, ok: servem.length > 0 });
+            out.push({ text: `Linhagem ${i + 1}${l.foodLine ? ' 🍖 cria comida (aceita IV maior)' : ''} (${t.name} Q ${breedQ(t.quality)} IV ${t.ivTotal}${previa}): ${servem.length} ${servem.length === 1 ? 'comida serve' : 'comidas servem'} de ${lista.length} da espécie${lista.length ? ` (${lista.filter(f => f.origem === 'box').length} no box, ${lista.filter(f => f.origem === 'familia').length} na família)` : ''}`, ok: servem.length > 0 });
             const max = breedKeepMax(d), refQ = breedLineQ(l);
             if (max && Number.isFinite(refQ)) {   // v3.47.0: quantos ficam fora da venda com o teto
                 const k = breedKept(l, refQ, max);
@@ -14460,7 +14461,9 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                     <div class="dn-section">
                         <h3>🌳 Quem sobe <span class="dn-hint">· até 2 linhagens (um ovo por slot da incubadora)</span></h3>
                         <label class="dn-field"><span>Linhagem 1</span><select id="pg-dn-breed-l1" class="dn-select"></select></label>
+                        <label class="dn-toggle"><input id="pg-dn-breed-lf1" type="checkbox"><span class="sw"></span>Linhagem 1 cria comida <span class="dn-hint">(quem sobe é uma comida com IV baixo de propósito: aceita comida de IV MAIOR que o dele, só a quality precisa ser menor — o filho herda o IV de quem tem a maior quality)</span></label>
                         <label class="dn-field"><span>Linhagem 2</span><select id="pg-dn-breed-l2" class="dn-select"></select></label>
+                        <label class="dn-toggle"><input id="pg-dn-breed-lf2" type="checkbox"><span class="sw"></span>Linhagem 2 cria comida <span class="dn-hint">(mesma regra da linhagem 1)</span></label>
                         <div class="dn-row"><button type="button" class="dn-btn dn-btn--sm" id="pg-dn-breed-refresh">↻ Atualizar box e família</button></div>
                         <p class="dn-help">Menu vazio = o jogo ainda não mandou a lista do box (na hunt ele costuma não responder; na cidade responde). O IV e a distribuição por stat do filho vêm do pai de MAIOR quality, por isso a comida é sempre mais fraca; quem sobe vai sempre no Slot 1 e o script confere na cotação, antes de todo cruzamento, que o IV vem dele.</p>
                         <div class="dn-inline">🏁 Parar quando quem sobe chegar a quality <input id="pg-dn-breed-maxq" class="dn-input dn-input--sm" type="number" min="0" step="0.01" placeholder="0 = sem teto"> <span class="dn-hint">(ex.: 1,95 — ao chegar lá a linhagem não cruza mais, avisa em Alertas e só quem sobe continua fora da venda: a comida da espécie volta às regras da aba Venda. Suba o teto para continuar.)</span></div>
@@ -14834,7 +14837,11 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 if (o && !o.id && o.pendingChild) return Object.assign(o, { id: v, pendingChild: null, gen: (Number(o.gen) || 0) + 1 });
                 const p = lastPokesList.find(x => x && String(x.id) === v);
                 return { id: v, gen: 0, name: p?.name || null, speciesId: Number(p?.speciesId) || null };
-            }).map((r, i) => readBreedFood(r, i + 1));
+            }).map((r, i) => {
+                r = readBreedFood(r, i + 1);
+                if (r) { if ($(`#pg-dn-breed-lf${i + 1}`).checked) r.foodLine = true; else delete r.foodLine; }   // v3.90.4
+                return r;
+            });
         }
         // v3.90.3: comida em criação escolhida no menu. 'auto' solta a escolha manual (o script escolhe); 'keep' = ovo/filho da comida
         // em andamento (menu travado); id = esse Pokémon vira a comida em criação (geração 0, `manual: true`).
@@ -15596,6 +15603,11 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 return;
             }
             fsel.disabled = !tp;
+            if (!tp) {
+                fsel.innerHTML = `<option value="auto">${tid ? 'quem sobe não está no box (ovo chocando ou lista não lida)' : 'escolha primeiro quem sobe na linhagem ' + n}</option>`;
+                fsel.value = 'auto'; fsel.dataset.ready = '1';
+                return;
+            }
             const html = [`<option value="auto">Automático${fu && !fu.manual && ft ? ` (agora: ${breedEsc(lbl(Object.assign({}, ft, { origem: ft.origem })))})` : ' (o script escolhe)'}</option>`];
             const ids = new Set();
             if (fu && fu.manual && fu.id) {
@@ -16319,7 +16331,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-guild-order').value = guildRouteOrder(cfg).join(',');
             $('#pg-dn-farm').checked = Boolean(cfg.farmEnabled);
             $('#pg-dn-farm-list').value = farmList(cfg).map(farmLineText).join('\n');
-            for (const n of [1, 2]) { delete $(`#pg-dn-breed-l${n}`).dataset.ready; delete $(`#pg-dn-breed-f${n}`).dataset.ready; }   // menus refeitos a partir do cfg salvo
+            for (const n of [1, 2]) { delete $(`#pg-dn-breed-l${n}`).dataset.ready; delete $(`#pg-dn-breed-f${n}`).dataset.ready; $(`#pg-dn-breed-lf${n}`).checked = Boolean((cfg.breedLines || [])[n - 1]?.foodLine); }   // menus refeitos a partir do cfg salvo
             $('#pg-dn-gift-center').value = giftCenterMode(cfg);
             $('#pg-dn-clan').checked = Boolean(cfg.clanEnabled);
             $('#pg-dn-dep-items').value = ['depot', 'family'].includes(cfg.depositItems) ? cfg.depositItems : '';
