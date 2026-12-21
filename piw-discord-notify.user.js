@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.90.6
+// @version      3.90.7
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.90.6';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.90.7';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -13951,6 +13951,8 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
 #pg-dn-panel .dn-badge[data-state="warn"]{background:rgba(240,178,50,.18);color:var(--dn-warn)}
 #pg-dn-panel .dn-chan-summary{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--dn-muted);flex-wrap:wrap}
 #pg-dn-panel .dn-chan-summary b{color:var(--dn-text);font-weight:500}
+#pg-dn-panel .dn-chan-summary [data-hook]{cursor:pointer;padding:1px 4px;border-radius:var(--dn-radius-sm)}
+#pg-dn-panel .dn-chan-summary [data-hook]:hover{background:var(--dn-bg-3)}
 #pg-dn-panel .dn-items{display:flex;flex-direction:column}
 #pg-dn-panel .dn-item{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;padding:4px 6px;border-radius:var(--dn-radius-sm);font-size:12px;cursor:pointer;margin:0}
 #pg-dn-panel .dn-item:hover{background:var(--dn-bg-2)}
@@ -15057,12 +15059,22 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-chan-toggle').textContent = open ? 'recolher' : 'editar';
         }
         $('#pg-dn-chan-toggle').onclick = () => setChanOpen($('#pg-dn-chan-box').hidden);
+        // v3.90.7: o resumo dos canais é clicável (abre os campos e foca o canal) — no outro PC o usuário clicava em "Compras —" e nada acontecia
+        $('#pg-dn-chan-summary').addEventListener('click', (e) => {
+            const s = e.target.closest('[data-hook]');
+            if (!s) return;
+            setChanOpen(true);
+            const inp = $('#pg-dn-' + s.dataset.hook);
+            if (!inp) return;
+            if (inp.scrollIntoView) inp.scrollIntoView({ block: 'center' });
+            inp.focus();
+        });
         function renderChannels() {
             const has = (id) => Boolean($('#pg-dn-' + id).value.trim());
             const el = $('#pg-dn-chan-summary');
-            if (!has('hook')) { el.innerHTML = '<span class="dn-err-t">⚠ Cole o webhook do canal de Capturas para começar.</span>'; return; }
+            if (!has('hook')) { el.innerHTML = '<span class="dn-err-t" data-hook="hook">⚠ Cole o webhook do canal de Capturas para começar.</span>'; return; }
             el.innerHTML = [['hook', 'Capturas'], ['hook-shiny', 'Shinys'], ['hook-alerts', 'Alertas'], ['hook-level', 'Nível'], ['hook-human', 'Captcha'], ['hook-buy', 'Compras']]
-                .map(([id, n]) => `<span><b>${n}</b> ${has(id) ? '✔' : '—'}</span>`).join('');
+                .map(([id, n]) => `<span data-hook="${id}" title="Clique para editar o canal ${n}"><b>${n}</b> ${has(id) ? '✔' : '—'}</span>`).join('');
         }
         function renderQuality() {
             const tier = tierByKey($('#pg-dn-tier').value);
