@@ -153,6 +153,13 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   Caso 13 do `test/market.test.js`. v3.71.0 (pedido do usuário em 04/12/2026): o preço de venda do painel é o MÍNIMO — anuncia pelo menor
   anúncio de OUTRO jogador em gold − 1 (`marketFlipListPrice`), nunca abaixo do mínimo; sem concorrente = o mínimo. Anúncio já feito não é
   remarcado (não há cancelamento no script). Log `mercado-ciclo { fase:'anuncio', preco, piso, menorOutro }`.
+  v3.91.0 **Aviso de venda** (pedido do usuário em 20/12/2026: "coloco itens manualmente à venda, quero aviso quando venderem"): bloco
+  "💰 Minhas vendas" da aba Mercado, `cfg.marketSoldAlert` (padrão desligado). O GET da lista traz `history[{ id, at, bought, name, amount,
+  price, currency, offer? }]` (bundle de 20/12/2026; formato ainda NÃO visto no log — `mercado-venda-campos`); `bought` falso = venda desta
+  conta. `marketSoldCheck` (dentro do `marketScan`; o tique lê só com o aviso ligado, no mesmo intervalo): 1ª leitura = base sem aviso,
+  depois cada venda nova avisa em `postWebhook('buy')` e entra em "Últimas compras" (`vendido: true`). Vistos em
+  `localStorage.pgDiscordNotifyMarketSold` (fora do cfg; ligar no Salvar zera a base, `marketSoldReset`). Logs `mercado-vendas { fase:
+  base|vendeu }`. Caso 14 do `test/market.test.js`.
 - Fast Buy (v3.87.0, aba própria ⚡ Fast Buy (`TABS` id `fastbuy`), módulo `// ---- Fast Buy (v3.87.0)` logo antes da Interceptação do
   WebSocket, fora dos recortes dos harness; pedido do usuário em 13/12/2026: "viajar para Cerulean e em seguida para o mercado e comprar o
   que eu pedir; max price; sempre o mais barato do mercado de jogadores", + "por gold ou diamantes", "comprar diamantes com gold", "comprar

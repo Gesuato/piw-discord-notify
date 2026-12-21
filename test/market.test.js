@@ -348,5 +348,29 @@ const base = () => ({ marketEnabled: true, marketEveryMin: 3, marketKeepGold: 0,
         assert(!d4.marketFlipKeepsItem(70000) && s4.calls.length === 0 && d4.marketFlipStatus(c4) === 'desligado', 'desligado');
     }
 
+    // 14) v3.91.0 vendas: 1ª leitura só memoriza; venda nova avisa 1x (canal buy), compra no histórico não conta; o tique lê só com o aviso ligado
+    {
+        const hist = [{ id: 'h1', at: 1000, bought: false, name: 'Fire Stone', amount: 2, price: 50000, currency: 'GOLD' }, { id: 'h0', at: 900, bought: true, name: 'Rare Candy', amount: 1, price: 10, currency: 'GOLD' }];
+        const cv = { marketEnabled: false, marketList: [], marketSoldAlert: true, mentionUserId: '' };
+        const { api: v, state: sv } = loadMarketModule(cv, { items: ITEMS, api: (url) => url.startsWith('/api/game/market?') ? { listings: [], mine: [], history: hist } : {} });
+        v.marketTick();
+        await new Promise(r => setTimeout(r, 20));
+        assert(sv.calls.length === 1 && sv.hooks.length === 0 && sv.logs.some(l => l[0] === 'mercado-vendas' && l[1].fase === 'base'), 'base sem aviso: ' + JSON.stringify(sv.logs.map(l => l[0])));
+        hist.unshift({ id: 'h2', at: 2000, bought: false, name: 'Bronze Boss Token', amount: 3, price: 9000000, currency: 'GOLD' }, { id: 'h3', at: 2001, bought: true, name: 'Diamonds', amount: 5, price: 7000000, currency: 'GOLD' });
+        const r1 = await v.marketScan('teste');
+        assert(sv.hooks.length === 1 && sv.hooks[0].kind === 'buy' && /vendeu no Mercado Global \*\*3 Bronze Boss Token\*\*/.test(sv.hooks[0].content) && /3 × 9\.000\.000 gold = 27\.000\.000/.test(sv.hooks[0].desc) && /vendeu 3 Bronze Boss Token/.test(r1.msg), 'aviso da venda: ' + JSON.stringify(sv.hooks) + r1.msg);
+        assert(v.marketHistory()[0].vendido && v.marketHistory()[0].qtd === 3, 'entra nas últimas compras como venda');
+        await v.marketScan('teste');
+        assert(sv.hooks.length === 1, 'não repete');
+        // recarga: o visto fica no localStorage
+        const { api: v2, state: sv2 } = loadMarketModule(cv, { items: ITEMS, store: sv.store, api: (url) => url.startsWith('/api/game/market?') ? { listings: [], mine: [], history: hist.concat([]).reverse().concat([{ id: 'h4', at: 3000, bought: false, name: 'Fire Stone', amount: 1, price: 5, currency: 'DIAMONDS' }]) } : {} });
+        await v2.marketScan('teste');
+        assert(sv2.hooks.length === 1 && /1 Fire Stone/.test(sv2.hooks[0].content) && /5 diamonds/.test(sv2.hooks[0].desc), 'depois da recarga só a venda nova: ' + JSON.stringify(sv2.hooks));
+        // desligado: não lê nem avisa
+        const { api: v3, state: sv3 } = loadMarketModule(Object.assign({}, cv, { marketSoldAlert: false }), { items: ITEMS, api: () => ({ listings: [], mine: [], history: hist }) });
+        v3.marketTick();
+        assert(sv3.calls.length === 0 && v3.marketSoldCheck(hist, 't').length === 0, 'desligado');
+    }
+
     console.log('market.test.js OK');
 })().catch(e => { console.error(e); process.exit(1); });
