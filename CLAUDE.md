@@ -822,6 +822,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   v3.94.1 (decisão do usuário: "o certo é somar tudo, vou vender os raros depois; Strange Pheromone, Boss Token etc. é lucky drop"): o
   Gold/h da tabela é `goldDropsPorHora` = TODO drop pelo preço do NPC, MENOS os de sorte (`htLucky`: `sellFixedNever` + feromônio, Boss
   Token e Rare Pokémon Picture pelo nome), que ficam à parte em `goldSorte`/`dropsSorte`. Não trocar a coluna para o gold da venda automática.
+  v3.94.2 (relato do usuário em 21/12/2026: "em loop caindo, volta curar e volta para a hunt; vai ficar 20 minutos morrendo"): a queda só era
+  vista pela Cura na Joy (desligada por padrão). Agora `fainted` no frame `field` na hunt do teste = `htFall` (hunt "caiu", mesmo que o
+  Auto-Revive fosse levantar o líder) e o teste cura sozinho antes da próxima (`ht.heal`, `htHealStep`: leave-hunt + set-city → `joy-heal` →
+  próxima, um passo por tique); com a Cura na Joy ligada ela cura e a volta dela é redirecionada. Última hunt caiu = `htEnd` (cura, depois a
+  hunt escolhida; `htRedirect` desvia a volta da cura). Causa não confirmada no log (o teste rodou em outro PC).
   Teste: `node test/hunttest.test.js`.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10

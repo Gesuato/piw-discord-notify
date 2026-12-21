@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.94.1
+// @version      3.94.2
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.94.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.94.2';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8932,13 +8932,14 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     // Enquanto o teste roda: `switchHunt` de qualquer outra origem é redirecionado para a hunt do teste (rotas, volta da
     // viagem/cura/parada), exceto Invasão/Raid/arena de boss; o relógio pausa em viagem, cura, Boss, Invasão/Raid/Dungeon,
     // espera na cidade, captcha, troca de hunt ou líder diferente. 1º minuto em cada hunt não conta (chegada). Líder caiu
-    // (cura) = hunt marcada "caiu" e o teste segue. Estado em localStorage (sobrevive à recarga; fora do cfg).
+    // (cura ou `fainted` no `field`, v3.94.2) = hunt marcada "caiu", o teste cura na Joy e segue para a próxima. Estado em localStorage (sobrevive à recarga; fora do cfg).
     const HT_KEY = 'pgDiscordNotifyHuntTest';
     const HT_LAST_KEY = 'pgDiscordNotifyHuntTestLast';
     const HT_TICK_MS = 5000;
     const HT_WARMUP_MS = 60 * 1000;
     const HT_SWITCH_GAP_MS = 45 * 1000;
     const HT_MAX_TRIES = 4;
+    const HT_HEAL_STEP_MS = 4000;   // v3.94.2: sair da hunt -> Joy -> próxima hunt (um passo por tique)
     const HT_AUTO_COUNT = 4;          // além da hunt atual
     const HT_AUTO_MULTI = 3;          // por região, quando há mais de uma marcada (v3.93.0)
     const HT_AREAS_ALL = ['kanto', 'outland', 'johto', 'orre', 'nightmare'];
@@ -8980,7 +8981,11 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
 
     // Redireciona a troca de hunt de outro módulo para a hunt do teste (chamado no início de switchHunt).
     function htRedirect(slug, origem) {
-        if (!ht || origem === 'teste' || origem === 'invasao' || htSpecial(slug)) return null;
+        if (!ht) {   // v3.94.2: o teste acabou com o líder caído: a volta da cura vai para a hunt escolhida, não para a que derrubou
+            if (htEnd && htEnd.slug && (origem === 'cura' || origem === 'cidade') && normalize(slug) !== htEnd.slug) return htEnd.slug;
+            return null;
+        }
+        if (origem === 'teste' || origem === 'invasao' || htSpecial(slug)) return null;
         const alvo = htTarget();
         if (!alvo || normalize(slug) === alvo) return null;
         if (Date.now() - (ht.redirLog || 0) > 5 * 60 * 1000) { ht.redirLog = Date.now(); logEvent('teste-hunts', { fase: 'redirecionou', de: normalize(slug), para: alvo, origem }); }
@@ -9112,11 +9117,55 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         if (ht && ht.leader && htLeaderName() && htLeaderName() !== ht.leader) return 'líder diferente do início do teste';
         return null;
     }
+    // v3.94.2 (relato do usuário em 21/12/2026: "está em loop caindo, volta curar e volta para a hunt; vai ficar 20 minutos
+    // morrendo"): a queda só era vista pela Cura na Joy (desligada por padrão). Agora o `fainted` do frame `field` na hunt do
+    // teste já fecha a hunt como "caiu" (mesmo que o Auto-Revive do jogo fosse levantar o líder) e o teste cura sozinho antes
+    // da próxima: sai da hunt, `joy-heal`, entra na seguinte. Com a Cura na Joy ligada ela faz a cura e a volta dela é
+    // redirecionada para a próxima hunt.
+    let htEnd = null;   // teste encerrado com o líder caído: cura e só então vai para a hunt escolhida
+    function htFall(como) {
+        const c = ht && ht.cur;
+        if (!c || c.caiu) return;
+        c.caiu = true;
+        ht.heal = { at: Date.now() };
+        logEvent('teste-hunts', { fase: 'caiu', hunt: c.slug, como });
+        htNext('o líder caiu');
+    }
+    // Um passo por tique; true = curado, pode entrar na hunt.
+    function htHealStep(h, now) {
+        if (typeof healBusy === 'function' && healBusy()) { h.joy = true; return false; }   // a Cura na Joy está cuidando
+        if (h.joy) return true;
+        if (!h.fase) {
+            const em = normalize(huntSlug || '');
+            if (em && !CITY_SLUGS.includes(em)) {
+                sendGame({ type: 'leave-hunt' });
+                if (typeof nudgeClientToCity === 'function') nudgeClientToCity();
+                sendGame({ type: 'set-city', slug: 'cerulean' });
+            }
+            h.fase = 1; h.t = now;
+            return false;
+        }
+        if (now - h.t < HT_HEAL_STEP_MS) return false;
+        if (h.fase === 1) { sendGame({ type: 'joy-heal' }); h.fase = 2; h.t = now; logEvent('teste-hunts', { fase: 'curou' }); return false; }
+        return true;
+    }
+    function htEndTick() {
+        const e = htEnd, now = Date.now();
+        if (now > e.until) { htEnd = null; return; }
+        if (!htHealStep(e.heal, now)) return;
+        htEnd = null;
+        if (e.slug && normalize(huntSlug || '') !== e.slug && !(typeof holdActive === 'function' && holdActive())) switchHunt(e.slug, 1, 'teste');
+    }
     function htTick() {
-        if (!ht || !ht.cur) return;
+        if (!ht) { if (htEnd) htEndTick(); return; }
+        if (!ht.cur) return;
         const now = Date.now(), c = ht.cur, alvo = c.slug;
         const pausa = htPausedReason();
-        if (pausa === 'cura' && c.enteredAt && !c.caiu) { c.caiu = true; logEvent('teste-hunts', { fase: 'caiu', hunt: alvo }); htNext('o líder caiu'); return; }
+        if (pausa === 'cura' && c.enteredAt && !c.caiu) { htFall('cura'); return; }
+        if (ht.heal && (!pausa || pausa === 'cura')) {
+            if (!htHealStep(ht.heal, now)) { c.lastTick = 0; c.enteredAt = 0; htSave(); return; }
+            ht.heal = null; c.since = now;   // o tempo de parede da hunt nova começa depois da cura
+        }
         const noAlvo = normalize(huntSlug || '') === alvo && !huntSwitch;
         if (pausa || !noAlvo) {
             c.lastTick = 0;
@@ -9202,6 +9251,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     }
     function htOnPokeXp(m) { if (!htMeasuring()) return; ht.cur.pokeXp += Number(m && m.xpGained) || 0; }
     function htOnField(m) {
+        if (m && m.fainted === true && ht && ht.cur && !huntSwitch && normalize(huntSlug || '') === ht.cur.slug) { htFall('desmaio'); return; }   // v3.94.2
         if (!htMeasuring() || !Array.isArray(m && m.hits)) return;
         for (const h of m.hits) if (h && !(Number(h.slot) >= 0)) { ht.cur.hits++; ht.cur.dmg += Number(h.amount) || 0; }
     }
@@ -9242,6 +9292,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const fim = { at: Date.now(), inicio: ht.startedAt || null, lider: ht.leaderLabel, vidaLider: ht.leaderHp || null, minutos: ht.min, tolerancia: tol, resultados: res, melhor: best ? best.hunt : null, parado: Boolean(parado) };
         try { localStorage.setItem(HT_LAST_KEY, JSON.stringify(fim)); } catch { /* sem espaço */ }
         const volta = best ? best.hunt : ht.from;
+        const curar = ht.heal || null;   // v3.94.2: a última hunt derrubou o líder
         ht = null; htSave();
         logEvent('teste-hunts', { fase: 'fim', melhor: fim.melhor, volta, parado: Boolean(parado), resultados: res });
         const fmt = (x) => x >= 1e6 ? `${(x / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi` : x >= 1e3 ? `${Math.round(x / 1e3)} mil` : String(x);
@@ -9253,7 +9304,8 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             username: 'Poke Idle World',
             embeds: [{ title: `Teste de hunts (${fim.lider || 'líder'}, ${fim.minutos} min por hunt; melhor = menos dano até ${tol}% abaixo do maior XP/h)`, description: (linhas.join('\n') || 'Nenhuma hunt medida.') + (volta ? `\n\nVoltando para **${volta}**.` : ''), color: 0x57f287 }],
         }, { evento: 'teste-hunts', melhor: fim.melhor });
-        if (volta && normalize(huntSlug || '') !== volta && !(typeof holdActive === 'function' && holdActive())) switchHunt(volta, 1, 'teste');
+        if (curar) { htEnd = { slug: volta || null, heal: curar, until: Date.now() + 10 * 60 * 1000 }; htEndTick(); }   // sai da hunt já
+        else if (volta && normalize(huntSlug || '') !== volta && !(typeof holdActive === 'function' && holdActive())) switchHunt(volta, 1, 'teste');
         htNotify();
     }
     function htStop() {
@@ -9272,7 +9324,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     function htStatus() {
         if (ht && ht.cur) {
             const c = ht.cur, pausa = htPausedReason();
-            const fase = pausa ? `pausado (${pausa})` : normalize(huntSlug || '') !== c.slug ? 'indo para a hunt' : !c.lastTick ? 'chegando (1º minuto não conta)' : 'medindo';
+            const fase = ht.heal ? 'o líder caiu na anterior: curando na Joy' : pausa ? `pausado (${pausa})` : normalize(huntSlug || '') !== c.slug ? 'indo para a hunt' : !c.lastTick ? 'chegando (1º minuto não conta)' : 'medindo';
             return `Testando ${c.slug} (${ht.idx + 1} de ${ht.list.length}) · ${Math.floor(c.ms / 60000)}/${ht.min} min · ${fase} · ${c.kills} abates`;
         }
         const l = htLast();

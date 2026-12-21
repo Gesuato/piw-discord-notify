@@ -153,6 +153,39 @@ function play(api, clock, minutes, kpm, xpk, dmgPorMin = 0) {
         assert(api.htRedirect('gothita', 'guild') === null, 'sem teste não redireciona nada');
     }
     {
+        // v3.94.2: queda vista pelo `fainted` do field, com a Cura na Joy DESLIGADA: fecha a hunt, cura sozinho e vai para a próxima
+        const { api, state, clock } = load({});
+        const r = await api.htStart('gothita, gothitelle, fletchinder', 20);
+        assert(r.ok && r.list.length === 3, 'lista manual de 3 hunts');
+        play(api, clock, 3, 10, 140000);
+        const s0 = state.sent.length;
+        api.htOnField({ fainted: true, hits: [] });
+        const fimG = state.logs.find(l => l[0] === 'teste-hunts' && l[1].fase === 'hunt-fim' && l[1].hunt === 'gothita')[1];
+        assert(fimG.caiu === true && api.htTarget() === 'gothitelle', 'desmaio no field: hunt marcada "caiu" e o alvo vira a próxima');
+        assert(api.getHunt() === 'gothita' && !state.switches.some(s => s[0] === 'gothitelle'), 'não entra na próxima antes de curar');
+        assert(state.sent.slice(s0).some(m => m.type === 'leave-hunt') && state.sent.slice(s0).some(m => m.type === 'set-city'), 'sai da hunt para a cidade');
+        api.setHunt(null);
+        clock.now += api.TICK; api.htTick();
+        assert(state.sent.slice(s0).some(m => m.type === 'joy-heal'), 'cura na Joy');
+        assert(!state.switches.some(s => s[0] === 'gothitelle'), 'ainda esperando a cura');
+        clock.now += api.TICK; api.htTick();
+        assert(state.switches.some(s => s[0] === 'gothitelle' && s[1] === 'teste'), 'curado: entra na próxima hunt');
+        api.htOnField({ fainted: true, hits: [] });
+        assert(api.htTarget() === 'fletchinder', 'caiu de novo na 2ª: passa para a 3ª');
+        api.setHunt(null);
+        clock.now += api.TICK; api.htTick(); clock.now += api.TICK; api.htTick();
+        // última hunt também derruba: o teste acaba, cura e volta para a hunt de origem (nenhuma válida)
+        assert(api.getHunt() === 'fletchinder', 'entrou na 3ª');
+        const n = state.switches.length;
+        api.htOnField({ fainted: true, hits: [] });
+        assert(!api.htActive() && state.switches.length === n, 'todas caíram: teste encerrado, sem trocar de hunt com o líder caído');
+        assert(api.htRedirect('fletchinder', 'cura') === 'gothita', 'a volta da cura vai para a hunt escolhida, não para a que derrubou');
+        api.setHunt(null);
+        clock.now += api.TICK; api.htTick(); clock.now += api.TICK; api.htTick();
+        assert(api.getHunt() === 'gothita', 'curado: volta para a hunt de origem');
+        assert(api.last().resultados.every(x => x.caiu) && api.last().melhor === null, 'resultado: todas marcadas como caiu');
+    }
+    {
         // lista manual, parar no meio
         const { api, state, clock } = load({ hunt: 'gothitelle' });
         const r = await api.htStart('Gothita, gothitelle, nao_existe', 20);
