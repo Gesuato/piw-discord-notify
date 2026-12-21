@@ -155,7 +155,7 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   remarcado (não há cancelamento no script). Log `mercado-ciclo { fase:'anuncio', preco, piso, menorOutro }`.
   v3.91.0 **Aviso de venda** (pedido do usuário em 20/12/2026: "coloco itens manualmente à venda, quero aviso quando venderem"): bloco
   "💰 Minhas vendas" da aba Mercado, `cfg.marketSoldAlert` (padrão desligado). O GET da lista traz `history[{ id, at, bought, name, amount,
-  price, currency, offer? }]` (bundle de 20/12/2026; formato ainda NÃO visto no log — `mercado-venda-campos`); `bought` falso = venda desta
+  price, currency, offer }]` (formato CONFIRMADO no log em 21/12/2026 04:54Z: `at` é texto ISO, 64 entradas, 53 vendas; a base saiu sem aviso; o aviso de uma venda nova ainda NÃO foi visto); `bought` falso = venda desta
   conta. `marketSoldCheck` (dentro do `marketScan`; o tique lê só com o aviso ligado, no mesmo intervalo): 1ª leitura = base sem aviso,
   depois cada venda nova avisa em `postWebhook('buy')` e entra em "Últimas compras" (`vendido: true`). Vistos em
   `localStorage.pgDiscordNotifyMarketSold` (fora do cfg; ligar no Salvar zera a base, `marketSoldReset`). Logs `mercado-vendas { fase:

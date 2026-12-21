@@ -517,8 +517,8 @@ Janela "Mercado Global" (`window.market`), só para VIP (`vipGate`); o jogo deix
   sellers:15, category:'Items', kind:'item', refId:59195, name, desc, icon, quantity:581, price:5000, currency:'GOLD', offerOnly:false,
   at, belowNpc:false }`; 4.295 anúncios só em `Items`.
   `history[{ id, at, bought, name, amount, price (por unidade), currency, offer? }]` (bundle de 20/12/2026, aba Histórico da janela:
-  `bought` verdadeiro = comprou, falso = vendeu) — **usado pelo aviso de venda (v3.91.0)**; formato ainda não visto no log
-  (`mercado-venda-campos`).
+  `bought` verdadeiro = comprou, falso = vendeu) — **usado pelo aviso de venda (v3.91.0)**; formato CONFIRMADO no log em
+  21/12/2026 04:54Z (`mercado-venda-campos`: `id, bought, name, amount, price, currency, offer, at` com `at` em texto ISO).
   `?browse=species[&fresh=1]` → `{ species[] }` e `?browse=pokemon&page&sort&speciesId|q&type&gradesOff&shiny&currency&ivMin..priceMax`
   → `{ listings, total, pages }` são a aba de Pokémon.
 - `POST /api/game/market/action` com `action`:
