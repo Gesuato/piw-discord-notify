@@ -993,6 +993,12 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `#pg-dn-*` e as chaves de `cfg` são os mesmos de antes; ao criar campo novo, adicionar em `fill()`,
   `readForm()` e, se for liga/desliga de módulo, em `moduleState`/`stateSummary`. A versão vem da const
   `VERSION` (manter igual ao `@version`). Reserva de gold (`autoBuyGoldReserve`) foi removida na v3.5.0.
+- **v3.92.0 (pedido do usuário em 21/12/2026: "deixar somente o poke-captura e o canal de compras")**: o painel só tem DOIS canais,
+  Capturas (`webhookUrl`, recebe também shiny) e Compras (`webhookBuy`: Mercado Global, Fast Buy e vendas). Os campos Shinys, Alertas,
+  Nível e Captcha saíram; `migrateCfg` zera `webhookShiny/Alerts/Level/Human` (as chaves continuam no cfg, sempre vazias) e
+  `postWebhook('alert'|'level'|'human')` só gera `webhook-sem-canal` no log. Os badges não ficam mais ⚠ por falta de Alertas/Nível.
+  Os textos do painel que ainda citam "canal de Alertas" são de avisos que NÃO saem mais. Não recriar os campos sem pedido; o texto
+  abaixo descreve o roteamento antigo, que segue no código.
 - Webhooks por tipo de evento: `webhookUrl` (capturas, principal), `webhookShiny`, `webhookAlerts`,
   `webhookLevel` e `webhookHuman` (v3.41.0, canal "Captcha": verificação humana pendente/resolvida; vazio = cai em Alertas, pedido
   do usuário em 18/10/2026), e `webhookBuy` (v3.70.0, canal "Compras", pedido do usuário em 04/12/2026: SÓ o Mercado Global

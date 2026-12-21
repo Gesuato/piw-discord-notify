@@ -51,9 +51,9 @@ setTimeout(() => {
         log('aberto=' + !panel.hidden + ' aba=' + panel.querySelector('.dn-tab[aria-selected=true]').dataset.tab + ' chanBoxHidden=' + $('#pg-dn-chan-box').hidden);
         log('resumoCanais=' + $('#pg-dn-chan-summary').textContent.trim());
         window.navigator.clipboard = { readText: () => Promise.resolve('https://discord.com/api/webhooks/77/colado'), writeText: () => Promise.reject(new Error('negado')) };
-        $('#pg-dn-hook-alerts').value = ''; $('#pg-dn-hook-alerts').dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        $('#pg-dn-hook-buy').value = ''; $('#pg-dn-hook-buy').dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
         log('qualidade=' + $('#pg-dn-q-summary').textContent);
-        log('colar botao direito: alerts=' + $('#pg-dn-hook-alerts').value + ' | msg=' + $('#pg-dn-msg').textContent.slice(0, 40));
+        log('colar botao direito: alerts=' + $('#pg-dn-hook-buy').value + ' | msg=' + $('#pg-dn-msg').textContent.slice(0, 40));
         for (const t of panel.querySelectorAll('.dn-tab')) { t.click(); log('aba ' + t.dataset.tab + ' badge=' + t.querySelector('.b').dataset.state + ' paneVisivel=' + !panel.querySelector('[data-pane=' + t.dataset.tab + ']').hidden); }
         log('bolas=' + $('#pg-dn-balls-status').textContent.trim() + ' | warn0=' + !$('#pg-dn-autobuy-warn').hidden);
         log('venda=' + $('#pg-dn-sell-status').textContent.trim() + ' | ' + $('#pg-dn-sell-count').textContent + ' | lista=' + $('#pg-dn-sell-list').textContent.trim());
@@ -350,7 +350,7 @@ setTimeout(() => {
         recv({ type: 'catch-result', success: true, speciesName: 'Bagon', shiny: false, ballId: 4, ballName: 'Ultra Ball' });
         recv({ type: 'poke-delta', poke: { id: 'cuid-bagon-1', speciesId: 371, name: 'Bagon', level: 5, shiny: false, xp: 0, ivTotal: 150, quality: 1.4 } });
         setTimeout(() => {
-            log('colar botao direito (assincrono): alerts=' + $('#pg-dn-hook-alerts').value);
+            log('colar botao direito (assincrono): alerts=' + $('#pg-dn-hook-buy').value);
             const chip = $('#pg-dn-famlist').textContent;
             $('#pg-dn-save').click();
             const lst = JSON.parse(window.localStorage.getItem('pgDiscordNotifyCfg')).depositFamilyList || [];

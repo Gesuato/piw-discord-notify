@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.91.0
+// @version      3.92.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.91.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.92.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -229,6 +229,9 @@
         // v3.87.1: o jogo tirou o Revive (205) da loja (usuário, 14/12/2026). Refil apontando para ele vira desligado, apontando
         // para o Max Revive (206): não troca sozinho para um item 9x mais caro — o usuário liga de novo se quiser.
         if (Number(cfg.reviveItemId) === 205) { cfg.reviveItemId = 206; cfg.reviveBuy = false; }
+        // v3.92.0 (pedido do usuário em 21/12/2026: "deixar somente o poke-captura e o canal de compras"): os canais Shinys, Alertas,
+        // Nível e Captcha saíram do painel; URL antiga guardada é apagada (senão seguiria enviando sem campo para tirar).
+        cfg.webhookShiny = ''; cfg.webhookAlerts = ''; cfg.webhookLevel = ''; cfg.webhookHuman = '';
         delete cfg.raidReenterMax;   // v3.66.1: a Raid sempre reentra enquanto houver tempo de arena (opção removida a pedido do usuário)
         delete cfg.sellEveryMin; delete cfg.sellEveryMaxMin; delete cfg.pokeSellEveryMin; delete cfg.pokeSellEveryMaxMin;
         // Venda de Pokémon (v3.11.x): duas faixas (pokeSellTier/pokeSellIvLow/pokeSellIvHigh) viram um limite por raridade.
@@ -14121,7 +14124,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
     // formato do cfg (o próprio cfg com o painel fechado; o rascunho do formulário com ele aberto).
     function moduleState(tab, d) {
         const rota = Array.isArray(d.route) ? d.route.filter(r => r && r.slug && Number(r.level) > 0) : [];
-        const temAlertas = Boolean((d.webhookAlerts || '').trim()); // true = canal de Alertas preenchido
+        const temAlertas = true;   // v3.92.0: o canal de Alertas saiu do painel; módulo ligado sem ele não é mais ⚠
         switch (tab) {
             case 'avisos': return (d.webhookUrl || '').trim() ? 'on' : 'danger';
             case 'bolas': {
@@ -14140,7 +14143,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             }
             case 'mercado': {   // v3.53.1
                 if (!d.marketEnabled && !d.marketFlipEnabled && !d.marketSoldAlert) return 'off';
-                if ((d.marketEnabled && !marketList(d).length) || (d.marketFlipEnabled && !marketFlipReady(d)) || !(temAlertas || (d.webhookBuy || '').trim())) return 'warn';   // v3.69.0: revenda sem preço   // ligado sem pedido, ou sem canal para o aviso da compra
+                if ((d.marketEnabled && !marketList(d).length) || (d.marketFlipEnabled && !marketFlipReady(d)) || !(d.webhookBuy || '').trim()) return 'warn';   // v3.69.0: revenda sem preço   // ligado sem pedido, ou sem canal para o aviso da compra
                 return 'on';
             }
             case 'fastbuy': {   // v3.87.0
@@ -14152,7 +14155,6 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
                 const nivel = d.routeEnabled || (Number(d.levelAlertAt) || 0) > 0;
                 if (!(nivel || d.dailyEnabled || d.giftEnabled || d.passEnabled || d.evolveEnabled || d.slotEnabled)) return 'off';
                 if (d.routeEnabled && (!rota.length || (Number(cfg.routeStage) || 0) >= rota.length)) return 'warn';
-                if (nivel && !(d.webhookLevel || '').trim()) return 'warn';
                 if ((d.routeEnabled || d.dailyEnabled || d.giftEnabled || d.passEnabled || d.evolveEnabled || d.slotEnabled) && !temAlertas) return 'warn'; // troca de hunt, daily, gift, evolução e slot machine avisam em Alertas
                 return 'on';
             }
@@ -14250,7 +14252,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         const panel = document.createElement('div');
         panel.id = 'pg-dn-panel';
         panel.hidden = true;
-        const hookInput = (id, help) => `<label class="dn-field"><span>${id === 'hook' ? 'Capturas' : id === 'hook-shiny' ? 'Shinys' : id === 'hook-alerts' ? 'Alertas' : id === 'hook-human' ? 'Captcha' : id === 'hook-buy' ? 'Compras' : 'Nível'}</span>
+        const hookInput = (id, help) => `<label class="dn-field"><span>${id === 'hook' ? 'Capturas' : 'Compras'}</span>
                 <input id="pg-dn-${id}" class="dn-input" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"><span class="dn-help">${help}</span></label>`;
         panel.innerHTML = `
             <div class="dn-head">
@@ -14265,12 +14267,9 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
                         <h3>Canais do Discord <span class="spacer"></span><button type="button" class="dn-btn dn-btn--ghost dn-btn--sm" id="pg-dn-chan-toggle">editar</button></h3>
                         <div class="dn-chan-summary" id="pg-dn-chan-summary"></div>
                         <div id="pg-dn-chan-box" class="dn-section" hidden>
-                            ${hookInput('hook', 'Obrigatório. Recebe as capturas e tudo que não tiver canal próprio.')}
-                            ${hookInput('hook-shiny', 'Vazio = shinys vão para Capturas.')}
-                            ${hookInput('hook-alerts', 'Estoque, compra, venda e troca de hunt. Vazio = esses avisos NÃO são enviados.')}
-                            ${hookInput('hook-level', 'Nível atingido e troca de líder. Vazio = esses avisos NÃO são enviados.')}
-                            ${hookInput('hook-human', 'Verificação humana (captcha da Cloudflare) pendente e resolvida. Vazio = vai para Alertas.')}
-                        ${hookInput('hook-buy', 'Só as compras no Mercado Global (pedidos e revenda em ciclo). Vazio = vão para Alertas.')}
+                            ${hookInput('hook', 'Obrigatório. Recebe as capturas, inclusive as shiny.')}
+                            ${hookInput('hook-buy', 'Mercado Global: compras (pedidos, revenda em ciclo, Fast Buy) e as suas vendas. Vazio = esses avisos NÃO são enviados.')}
+                            <p class="dn-help">São só estes dois canais. Os outros avisos (daily, estoque, viagem, guild, ginásio, nível do líder, captcha…) não vão mais para o Discord: ficam só no log do painel (aba Sistema → Copiar log). Onde o painel ainda disser "canal de Alertas", o aviso não é enviado.</p>
                         </div>
                     </div>
                     <div class="dn-section">
@@ -14635,7 +14634,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                     </div>
                     <div class="dn-section">
                         <h3>💰 Minhas vendas <span class="spacer"></span><label class="dn-toggle"><input id="pg-dn-market-sold" type="checkbox"><span class="sw"></span>Avisar</label></h3>
-                        <p class="dn-help">Avisa no canal de Compras (vazio = Alertas) quando alguém compra um anúncio seu no Mercado Global — os que você colocou na mão e os da revenda em ciclo. O script lê o histórico do mercado no mesmo intervalo de "Conferir a cada" acima (funciona com o "Comprar sozinho" desligado), então o aviso pode atrasar esses minutos. A primeira leitura só memoriza o que já estava vendido; venda feita com o PokeGrid fechado avisa quando ele abrir. O valor mostrado é antes da taxa do mercado. As vendas também aparecem em "Últimas compras".</p>
+                        <p class="dn-help">Avisa no canal de Compras quando alguém compra um anúncio seu no Mercado Global — os que você colocou na mão e os da revenda em ciclo. O script lê o histórico do mercado no mesmo intervalo de "Conferir a cada" acima (funciona com o "Comprar sozinho" desligado), então o aviso pode atrasar esses minutos. A primeira leitura só memoriza o que já estava vendido; venda feita com o PokeGrid fechado avisa quando ele abrir. O valor mostrado é antes da taxa do mercado. As vendas também aparecem em "Últimas compras".</p>
                     </div>
                     <div class="dn-section">
                         <h3>🔁 Revenda em ciclo <span class="spacer"></span><label class="dn-toggle"><input id="pg-dn-flip" type="checkbox"><span class="sw"></span>Ligar</label></h3>
@@ -14951,10 +14950,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 farmEnabled: $('#pg-dn-farm').checked,
                 farmList: farm.list,
                 webhookUrl: $('#pg-dn-hook').value.trim(),
-                webhookShiny: $('#pg-dn-hook-shiny').value.trim(),
-                webhookAlerts: $('#pg-dn-hook-alerts').value.trim(),
-                webhookLevel: $('#pg-dn-hook-level').value.trim(),
-                webhookHuman: $('#pg-dn-hook-human').value.trim(),
+                webhookShiny: '', webhookAlerts: '', webhookLevel: '', webhookHuman: '',   // v3.92.0: canais removidos do painel
                 webhookBuy: $('#pg-dn-hook-buy').value.trim(),   // v3.70.0
                 // com a rota ligada o campo mostra o nível da etapa (desabilitado); o valor do usuário fica em dataset.own
                 levelAlertAt: Math.max(0, parseInt(lv.disabled ? lv.dataset.own : lv.value, 10) || 0),
@@ -15151,7 +15147,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const has = (id) => Boolean($('#pg-dn-' + id).value.trim());
             const el = $('#pg-dn-chan-summary');
             if (!has('hook')) { el.innerHTML = '<span class="dn-err-t" data-hook="hook">⚠ Cole o webhook do canal de Capturas para começar.</span>'; return; }
-            el.innerHTML = [['hook', 'Capturas'], ['hook-shiny', 'Shinys'], ['hook-alerts', 'Alertas'], ['hook-level', 'Nível'], ['hook-human', 'Captcha'], ['hook-buy', 'Compras']]
+            el.innerHTML = [['hook', 'Capturas'], ['hook-buy', 'Compras']]
                 .map(([id, n]) => `<span data-hook="${id}" title="Clique para editar o canal ${n}"><b>${n}</b> ${has(id) ? '✔' : '—'}</span>`).join('');
         }
         function renderQuality() {
@@ -16269,10 +16265,6 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         }
         function fill() {
             $('#pg-dn-hook').value = cfg.webhookUrl;
-            $('#pg-dn-hook-shiny').value = cfg.webhookShiny || '';
-            $('#pg-dn-hook-alerts').value = cfg.webhookAlerts || '';
-            $('#pg-dn-hook-level').value = cfg.webhookLevel || '';
-            $('#pg-dn-hook-human').value = cfg.webhookHuman || '';
             $('#pg-dn-hook-buy').value = cfg.webhookBuy || '';   // v3.70.0
             setChanOpen(!cfg.webhookUrl);
             $('#pg-dn-list').value = cfg.watchList.join(', ');
@@ -16633,9 +16625,6 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             if (cfg.farmEnabled && !farmList(cfg).length) avisos.push('⚠ Farm ligado sem nenhuma linha válida: nada será farmado.');
             if (!cfg.webhookUrl) avisos.push('⚠ Sem canal de Capturas: capturas não serão enviadas.');
             if (cfg.pokeSellEnabled && !pokeSellHasRules(cfg)) avisos.push('⚠ Venda de Pokémon ligada sem nenhum limite: nada será vendido.');
-            const usaAlertas = [effectiveBallsMin() > 0 && 'bolas', supplyOn() && 'poções/revives', cfg.sellEnabled && 'venda', cfg.pokeSellEnabled && 'venda de Pokémon', routeActive() && 'troca de hunt', cfg.dailyEnabled && 'daily', cfg.catchRouteEnabled && 'rota de captura', farmOn(cfg) && 'farm por lista'].filter(Boolean);
-            if (usaAlertas.length && !cfg.webhookAlerts) avisos.push(`⚠ Sem canal de Alertas: avisos de ${usaAlertas.join(', ')} não serão enviados.`);
-            if (levelEnabled() && !cfg.webhookLevel) avisos.push('⚠ Sem canal de Nível: avisos de nível/troca de líder não serão enviados.');
             const nivel = levelEnabled() ? ` · conferindo o time para o nível ${levelTarget()}${swapEnabled() ? ' (com troca)' : ''}…` : '';
             if (avisos.length) flash('✔ Salvo · ' + avisos.join(' '), 'warn');
             else flash('✔ Salvo' + nivel, 'ok', nivel ? 4000 : 2500);
@@ -16644,10 +16633,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         // ---- Testar canais: salva SÓ os canais (o resto do formulário segue como rascunho) e envia um teste a cada um ----
         $('#pg-dn-test').onclick = () => {
             cfg.webhookUrl = $('#pg-dn-hook').value.trim();
-            cfg.webhookShiny = $('#pg-dn-hook-shiny').value.trim();
-            cfg.webhookAlerts = $('#pg-dn-hook-alerts').value.trim();
-            cfg.webhookLevel = $('#pg-dn-hook-level').value.trim();
-            cfg.webhookHuman = $('#pg-dn-hook-human').value.trim();
+            cfg.webhookShiny = ''; cfg.webhookAlerts = ''; cfg.webhookLevel = ''; cfg.webhookHuman = '';   // v3.92.0
             cfg.webhookBuy = $('#pg-dn-hook-buy').value.trim();
             saveCfg(cfg);
             if (!cfg.webhookUrl) {
@@ -16658,36 +16644,11 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             // capturas: sempre; shinys/alertas/nível: só se tiverem canal próprio
             sendDiscordNotification({ name: 'Dratini (teste)', shiny: false, level: 5, ivTotal: 150, quality: 1.35, ball: 'Ultra Ball' }, true);
             const canais = ['capturas'];
-            if (cfg.webhookShiny) {
-                canais.push('shinys');
-                sendDiscordNotification({ name: 'Dratini (teste)', shiny: true, level: 5, ivTotal: 180, quality: 1.72, ball: 'Idle Ball' }, true);
-            }
-            if (cfg.webhookAlerts) {
-                canais.push('alertas');
-                postWebhook('alert', {
-                    username: 'Poke Idle World',
-                    embeds: [{ title: 'Teste: canal de alertas', description: 'Aqui chegarão estoque de bolas, compras, vendas de itens e de Pokémon, trocas de hunt, Daily Kill e a rota de captura.', color: 0xfee75c }],
-                }, { test: true });
-            }
-            if (cfg.webhookLevel) {
-                canais.push('nível');
-                postWebhook('level', {
-                    username: 'Poke Idle World',
-                    embeds: [{ title: 'Teste: canal de nível', description: 'Aqui chegarão os avisos de nível atingido e troca de líder.', color: 0x5865f2 }],
-                }, { test: true });
-            }
-            if (cfg.webhookHuman) {
-                canais.push('captcha');
-                postWebhook('human', {
-                    username: 'Poke Idle World',
-                    embeds: [{ title: 'Teste: canal do captcha', description: 'Aqui chegará o aviso quando o jogo pedir a verificação humana (Cloudflare) e quando ela for resolvida. O script não clica no desafio: só avisa.', color: 0xf0b232 }],
-                }, { test: true });
-            }
             if (cfg.webhookBuy) {
                 canais.push('compras');
                 postWebhook('buy', {
                     username: 'Poke Idle World',
-                    embeds: [{ title: 'Teste: canal de compras', description: 'Aqui chegarão as compras no Mercado Global: os pedidos e a revenda em ciclo.', color: 0x57f287 }],
+                    embeds: [{ title: 'Teste: canal de compras', description: 'Aqui chegarão as compras no Mercado Global (pedidos, revenda em ciclo, Fast Buy) e as suas vendas.', color: 0x57f287 }],
                 }, { test: true });
             }
             renderChannels(); renderState();
