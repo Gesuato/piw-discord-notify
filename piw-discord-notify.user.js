@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.93.0
+// @version      3.94.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.93.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.94.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8942,6 +8942,8 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     const HT_AUTO_COUNT = 4;          // além da hunt atual
     const HT_AUTO_MULTI = 3;          // por região, quando há mais de uma marcada (v3.93.0)
     const HT_AREAS_ALL = ['kanto', 'outland', 'johto', 'orre', 'nightmare'];
+    const HT_INV_MS = 60 * 1000;      // v3.94.0: pede a mochila a cada minuto medido (poções gastas)
+    const HT_POT_MIN_MS = 2 * 60 * 1000;
     const HT_RATE_SAFETY = 3;         // relógio de parede > 3× o tempo pedido: encerra a hunt com o que tem
     let ht = null;                    // { list[], idx, min, startedAt, from, leader, results{ slug: r }, cur{...} }
     let htCat = null;                 // { hunts[], creatures[] } (map-markers + creatures.json)
@@ -8972,7 +8974,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         try { rec = JSON.parse(localStorage.getItem(HT_KEY) || 'null'); } catch { rec = null; }
         if (!rec || !Array.isArray(rec.list) || !rec.list.length || !(Number(rec.min) > 0)) return;
         ht = rec;
-        if (ht.cur) { ht.cur.enteredAt = 0; ht.cur.lastTick = 0; }
+        if (ht.cur) { ht.cur.enteredAt = 0; ht.cur.lastTick = 0; ht.cur.potPrev = null; }
         logEvent('teste-hunts', { fase: 'lembrado', hunt: htTarget(), indice: ht.idx + 1, de: ht.list.length });
     }
 
@@ -9020,6 +9022,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const speed = best / Math.max(1, hp);
         return { xp, speed, score: xp * Math.sqrt(speed), golpe: bestMove, eff: bestEff };
     }
+    function htInfo(list, bySlug) { const o = {}; for (const s of list) { const h = bySlug.get(s); if (h) o[s] = { regiao: h.area || null, nivel: Number(h.level) || null, nome: h.name || s }; } return o; }
     function htAreas(v) {
         const l = Array.isArray(v) ? v : String(v || '').split(/[,\s+]+/);
         return [...new Set(l.map(x => normalize(x)).filter(x => HT_AREAS_ALL.includes(x)))];
@@ -9035,7 +9038,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
                 const s = bySlug.has(normalize(p)) ? normalize(p) : huntSlugFromName(p);
                 if (bySlug.has(s) && !htSpecial(s) && !out.includes(s)) out.push(s);
             }
-            return { list: out, motivo: out.length ? null : 'nenhuma hunt da lista existe no mapa do jogo' };
+            return { list: out, info: htInfo(out, bySlug), motivo: out.length ? null : 'nenhuma hunt da lista existe no mapa do jogo' };
         }
         const leader = teamLeader();
         if (!leader) return { list: [], motivo: 'time ainda não lido (abra o time no jogo ou espere a lista)' };
@@ -9072,7 +9075,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             if (!n && !scored.some(x => x.regiao === a)) semHunt.push(a);
         }
         logEvent('teste-hunts', { fase: 'candidatas', area, regioes: areas, porRegiao, semHunt: semHunt.length ? semHunt : undefined, teto: lv, pelo: lv === teamLv && teto === 'time' ? 'time' : trainerLv ? 'treinador' : 'time (nível do treinador não lido)', nivelTime: teamLv, nivelTreinador: trainerLv || null, lider: htLeaderLabel(), escolhidas: list, estimativa: (areas.length > 1 ? areas.flatMap(a => scored.filter(x => x.regiao === a).slice(0, 5)) : scored.slice(0, 8)).map(x => ({ hunt: x.slug, regiao: x.regiao, xpBase: Math.round(x.xp), golpe: x.golpe, eff: x.eff, nota: Math.round(x.score) })) });
-        return { list, semHunt, motivo: list.length ? null : `nenhuma hunt de ${area} até o nível ${lv}` };
+        return { list, semHunt, info: htInfo(list, bySlug), motivo: list.length ? null : `nenhuma hunt de ${area} até o nível ${lv}` };
     }
 
     // v3.86.2 (pedido do usuário em 11/12/2026: "só precisa não tomar muito dano"): a melhor hunt é a de MENOS dano recebido entre
@@ -9087,14 +9090,16 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         try { c = await htCandidates(texto, teto, regioes); } catch (err) { return { ok: false, motivo: `catálogo do jogo: ${err?.message || err}` }; }
         if (!c.list.length) return { ok: false, motivo: c.motivo };
         if (ht) return { ok: false, motivo: 'já há um teste rodando' };
-        ht = { list: c.list, idx: 0, min, tol: htTol(tol), leaderHp: htLeaderHp(), startedAt: Date.now(), from: normalize(huntSlug || '') || null, leader: htLeaderName(), leaderLabel: htLeaderLabel(), results: {}, cur: null };
+        if (typeof loadItemsCatalog === 'function') { try { loadItemsCatalog(); } catch { /* sem catálogo: gold fica 0 */ } }
+        ht = { list: c.list, info: c.info || {}, idx: 0, min, tol: htTol(tol), leaderHp: htLeaderHp(), startedAt: Date.now(), from: normalize(huntSlug || '') || null, leader: htLeaderName(), leaderLabel: htLeaderLabel(), results: {}, cur: null };
         htBegin();
         logEvent('teste-hunts', { fase: 'inicio', hunts: ht.list, minutos: min, lider: ht.leaderLabel });
         htTick();
         return { ok: true, list: ht.list, min, semHunt: c.semHunt || [] };
     }
     function htBegin() {
-        ht.cur = { slug: htTarget(), since: Date.now(), enteredAt: 0, lastTick: 0, ms: 0, kills: 0, xp: 0, pokeXp: 0, dmg: 0, hits: 0, tries: 0, switchAt: 0, caiu: false };
+        ht.cur = { slug: htTarget(), since: Date.now(), enteredAt: 0, lastTick: 0, ms: 0, kills: 0, xp: 0, pokeXp: 0, dmg: 0, hits: 0, tries: 0, switchAt: 0, caiu: false,
+            gold: 0, goldSell: 0, drops: {}, pots: 0, potCost: 0, potMs: 0, potBy: {}, revs: 0, potPrev: null, invAskAt: 0, caught: 0, catchTry: 0, shiny: 0 };
         htSave(); htNotify();
     }
     function htPausedReason() {
@@ -9115,6 +9120,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const noAlvo = normalize(huntSlug || '') === alvo && !huntSwitch;
         if (pausa || !noAlvo) {
             c.lastTick = 0;
+            c.potPrev = null;   // viagem compra poção: a contagem recomeça depois da pausa
             if (!noAlvo) c.enteredAt = 0;
             if (!pausa && !huntSwitch && now - c.switchAt > HT_SWITCH_GAP_MS) {
                 if (c.tries >= HT_MAX_TRIES) { logEvent('teste-hunts', { fase: 'nao-entrou', hunt: alvo }); htNext('não consegui entrar'); return; }
@@ -9129,12 +9135,61 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         if (now - c.enteredAt < HT_WARMUP_MS) return;
         if (c.lastTick) c.ms += Math.min(now - c.lastTick, 3 * HT_TICK_MS);
         c.lastTick = now;
+        if (now - (c.invAskAt || 0) >= HT_INV_MS && typeof sendGame === 'function') { c.invAskAt = now; sendGame({ type: 'inv-get' }); }   // poções: mochila a cada minuto
         if (c.ms >= ht.min * 60000) { htNext(null); return; }
         if (now - c.since > ht.min * 60000 * HT_RATE_SAFETY) { htNext('tempo de parede esgotado'); return; }
         htSave();
     }
     function htMeasuring() { const c = ht && ht.cur; return Boolean(c && c.lastTick && normalize(huntSlug || '') === c.slug); }
-    function htOnKill(m) { if (!htMeasuring()) return; ht.cur.kills++; ht.cur.xp += Number(m && m.xpGained) || 0; }
+    // v3.94.0 (pedido do usuário em 21/12/2026: "gostaria de ver gold/h, xp/h, pot/h, captura/h" + exportar): por hunt o teste
+    // mede também o GOLD dos drops (quantidade × `npcPrice` do items.json; `goldSell` = só o que as regras da aba Venda vendem
+    // sozinhas), as POÇÕES gastas (queda do estoque entre dois frames `inventory` seguidos, pedidos a cada minuto; pausa zera a
+    // base porque a viagem compra) e as CAPTURAS (`catch-result` com sucesso). O jogo não manda gold direto no abate.
+    function htItem(id) { return typeof itemsCatalog !== 'undefined' && itemsCatalog ? itemsCatalog.get(Number(id)) || null : null; }
+    function htSells(id, it) { try { return typeof sellDecision === 'function' && Boolean(sellDecision(id, it).sells); } catch { return false; } }
+    function htPotion(id) { return (typeof SUPPLY_ITEMS !== 'undefined' && SUPPLY_ITEMS.heal ? SUPPLY_ITEMS.heal : []).find(i => i.id === Number(id)) || null; }
+    function htOnKill(m) {
+        if (!htMeasuring()) return;
+        const c = ht.cur;
+        c.kills++; c.xp += Number(m && m.xpGained) || 0;
+        if (!Array.isArray(m && m.loot)) return;
+        if (!c.drops) c.drops = {};
+        for (const l of m.loot) {
+            const id = Number(l && l.itemId), qty = Number(l && l.qty) || 0;
+            if (!(id > 0) || qty <= 0) continue;
+            const it = htItem(id), price = Number(it && it.npcPrice) || 0;
+            const d = c.drops[id] || (c.drops[id] = { nome: l.name || (it && it.name) || `Item ${id}`, qtd: 0, valor: 0, vende: price > 0 && htSells(id, it) });
+            d.qtd += qty; d.valor += qty * price;
+            c.gold = (c.gold || 0) + qty * price;
+            if (d.vende) c.goldSell = (c.goldSell || 0) + qty * price;
+        }
+    }
+    function htOnInventory(items) {
+        if (!htMeasuring() || !Array.isArray(items)) return;
+        const c = ht.cur, now = Date.now(), cur = {};
+        for (const it of items) {
+            const id = Number(it && (it.itemId != null ? it.itemId : it.id));
+            if (htPotion(id) || id === 205 || id === 206) cur[id] = (cur[id] || 0) + Math.max(0, Number(it.quantity) || 0);
+        }
+        const p = c.potPrev;
+        if (p) {
+            for (const id of Object.keys(p.n)) {
+                const used = p.n[id] - (cur[id] || 0);
+                if (used <= 0) continue;
+                const pot = htPotion(id);
+                if (pot) { c.pots = (c.pots || 0) + used; c.potCost = (c.potCost || 0) + used * pot.price; if (!c.potBy) c.potBy = {}; c.potBy[pot.name] = (c.potBy[pot.name] || 0) + used; }
+                else c.revs = (c.revs || 0) + used;
+            }
+            c.potMs = (c.potMs || 0) + (now - p.at);
+        }
+        c.potPrev = { n: cur, at: now };
+    }
+    function htOnCatch(m) {
+        if (!htMeasuring() || !m) return;
+        const c = ht.cur;
+        c.catchTry = (c.catchTry || 0) + 1;
+        if (m.success) { c.caught = (c.caught || 0) + 1; if (m.shiny) c.shiny = (c.shiny || 0) + 1; }
+    }
     function htOnPokeXp(m) { if (!htMeasuring()) return; ht.cur.pokeXp += Number(m && m.xpGained) || 0; }
     function htOnField(m) {
         if (!htMeasuring() || !Array.isArray(m && m.hits)) return;
@@ -9144,9 +9199,18 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         if (ht && !ht.leaderHp) ht.leaderHp = htLeaderHp();   // v3.86.4: na hunt a lista do time pode chegar só depois do início
         const min = c.ms / 60000;
         const h = min > 0 ? 60 / min : 0;
+        const potH = (c.potMs || 0) >= HT_POT_MIN_MS ? 3600000 / c.potMs : null;   // menos de 2 min de mochila lida = não medido
+        const info = (ht && ht.info && ht.info[c.slug]) || {};
         return { hunt: c.slug, minutos: Math.round(min * 10) / 10, abates: c.kills, abatesPorMin: min > 0 ? Math.round(c.kills / min * 10) / 10 : 0,
             xpPorAbate: c.kills ? Math.round(c.xp / c.kills) : 0, xpTreinadorPorHora: Math.round(c.xp * h), xpLiderPorHora: Math.round(c.pokeXp * h),
-            danoRecebidoPorMin: min > 0 ? Math.round(c.dmg / min) : 0, vidasPorMin: min > 0 && ht && ht.leaderHp ? Math.round(c.dmg / min / ht.leaderHp * 10) / 10 : null, caiu: c.caiu, motivo: motivo || null };
+            danoRecebidoPorMin: min > 0 ? Math.round(c.dmg / min) : 0, vidasPorMin: min > 0 && ht && ht.leaderHp ? Math.round(c.dmg / min / ht.leaderHp * 10) / 10 : null, caiu: c.caiu, motivo: motivo || null,
+            regiao: info.regiao || null, nivel: info.nivel || null,
+            goldDropsPorHora: Math.round((c.gold || 0) * h), goldVendaPorHora: Math.round((c.goldSell || 0) * h),
+            pocoesPorHora: potH == null ? null : Math.round((c.pots || 0) * potH), custoPocoesPorHora: potH == null ? null : Math.round((c.potCost || 0) * potH),
+            goldLiquidoPorHora: potH == null ? null : Math.round((c.gold || 0) * h - (c.potCost || 0) * potH),
+            pocoes: c.potBy || {}, minutosPocoes: Math.round((c.potMs || 0) / 6000) / 10, revivesUsados: c.revs || 0,
+            capturas: c.caught || 0, capturasPorHora: Math.round((c.caught || 0) * h * 10) / 10, tentativasCaptura: c.catchTry || 0, shinys: c.shiny || 0,
+            drops: Object.values(c.drops || {}).sort((a, b) => b.valor - a.valor || b.qtd - a.qtd).slice(0, 10).map(d => ({ nome: d.nome, qtd: d.qtd, valor: d.valor, vende: Boolean(d.vende) })) };
     }
     function htNext(motivo) {
         const c = ht.cur;
@@ -9164,7 +9228,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const tol = htTol(ht.tol);
         const best = validas.filter(r => r.xpTreinadorPorHora >= topo * (1 - tol / 100))
             .sort((a, b) => a.danoRecebidoPorMin - b.danoRecebidoPorMin || b.xpTreinadorPorHora - a.xpTreinadorPorHora)[0] || null;
-        const fim = { at: Date.now(), lider: ht.leaderLabel, minutos: ht.min, tolerancia: tol, resultados: res, melhor: best ? best.hunt : null, parado: Boolean(parado) };
+        const fim = { at: Date.now(), inicio: ht.startedAt || null, lider: ht.leaderLabel, vidaLider: ht.leaderHp || null, minutos: ht.min, tolerancia: tol, resultados: res, melhor: best ? best.hunt : null, parado: Boolean(parado) };
         try { localStorage.setItem(HT_LAST_KEY, JSON.stringify(fim)); } catch { /* sem espaço */ }
         const volta = best ? best.hunt : ht.from;
         ht = null; htSave();
@@ -9187,6 +9251,13 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         htFinish(true);
         return true;
     }
+    // Resultado do último teste para colar fora do jogo (botão "Exportar resultado"). Sem dados da config nem canais.
+    function htExport() {
+        const l = htLast();
+        if (!l) return null;
+        return Object.assign({ _tipo: 'piw-teste-hunts', _versao: typeof VERSION !== 'undefined' ? VERSION : null, _exportadoEm: new Date().toISOString(), _conta: playerName() || null,
+            _nota: 'gold = drops x preco no NPC (goldVenda = so o que a venda automatica vende); pocoes = queda do estoque; null = nao medido' }, l);
+    }
     function htStatus() {
         if (ht && ht.cur) {
             const c = ht.cur, pausa = htPausedReason();
@@ -9195,9 +9266,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         }
         const l = htLast();
         if (!l) return 'Nenhum teste feito nesta conta.';
-        const fmt = (x) => `${(x / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
-        return `Último teste (${new Date(l.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}, ${l.lider || ''}): ` +
-            l.resultados.slice().sort((a, b) => b.xpTreinadorPorHora - a.xpTreinadorPorHora).map(r => `${r.hunt === l.melhor ? '🏆 ' : ''}${r.hunt} ${fmt(r.xpTreinadorPorHora)}/h${r.caiu ? ' (caiu)' : ''}`).join(' · ');
+        return `Último teste: ${new Date(l.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}, ${l.lider || 'líder'}, ${l.minutos} min por hunt${l.parado ? ' (interrompido)' : ''}${l.melhor ? ` · melhor: ${l.melhor}` : ''}`;
     }
 
     // ---- Golpes usados na hunt (v3.84.0, farejador) ------------------------
@@ -13377,11 +13446,12 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         if (message.type === 'gym-global') { gymOnGlobal(message); return; }   // v3.45.0: anúncio global do ginásio (só log)
         if (message.type === 'field-teleport-city') { healOnTeleport(); return; }   // o sintético da viagem já saiu acima
         if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); movesOnKill(message); htOnKill(message); return; }
-        if (message.type === 'inventory' && Array.isArray(message.items)) { clanOnInventory(message.items); supplyOnInventory(message.items); bossOnInventory(message.items); sellOnInventory(message.items); return; }
+        if (message.type === 'inventory' && Array.isArray(message.items)) { clanOnInventory(message.items); supplyOnInventory(message.items); bossOnInventory(message.items); sellOnInventory(message.items); htOnInventory(message.items); return; }
         if (message.type === 'balls' && message.counts && typeof message.counts === 'object') { handleBalls(message); return; }
         if (message.type === 'pokes' && Array.isArray(message.list)) { logEvent('pokes-frame', { total: message.list.length, time: message.list.filter(p => p && p.team).map(p => `${p.name} lv${p.level}`), hunt: huntSlug || null }); updateTeam(message.list); healOnPokes(message.list); idleOnPokes(message.list);handlePokesList(message.list); pokeSellOnPokes(message.list); catchOnPokes(message.list); evolveOnPokes(message.list); breedOnPokes(message.list); return; }
 
         if (message.type !== 'catch-result') return;
+        htOnCatch(message);   // v3.94.0: capturas/h do teste de hunts
 
         logEvent('catch-result', message);
         if (message.ballId != null) {
@@ -14017,6 +14087,15 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
 #pg-dn-panel .dn-btn:disabled{opacity:.4;cursor:default}
 #pg-dn-panel .dn-status{display:flex;align-items:center;gap:8px;font-size:12px;background:var(--dn-bg-0);border-radius:var(--dn-radius-sm);padding:6px 8px;font-variant-numeric:tabular-nums}
 #pg-dn-panel .dn-status .k{color:var(--dn-muted)}
+#pg-dn-panel .dn-ht{overflow-x:auto;margin-top:6px}
+#pg-dn-panel .dn-ht table{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#pg-dn-panel .dn-ht th{color:var(--dn-muted);font-weight:600;text-align:right;padding:4px 6px;cursor:pointer;user-select:none;border-bottom:1px solid var(--dn-bg-0)}
+#pg-dn-panel .dn-ht th.on{color:inherit}
+#pg-dn-panel .dn-ht td{text-align:right;padding:4px 6px;border-bottom:1px solid var(--dn-bg-0)}
+#pg-dn-panel .dn-ht th:first-child,#pg-dn-panel .dn-ht td:first-child{text-align:left}
+#pg-dn-panel .dn-ht tr.best td{font-weight:600}
+#pg-dn-panel .dn-ht td.top{color:var(--dn-ok-t,#57f287)}
+#pg-dn-panel .dn-ht .sub{color:var(--dn-muted);font-weight:400}
 #pg-dn-panel .dn-status .r{margin-left:auto}
 #pg-dn-panel .dn-status.col{flex-direction:column;align-items:stretch;gap:4px}
 #pg-dn-panel .dn-status .bad{color:var(--dn-danger-t);font-weight:600}
@@ -14419,14 +14498,15 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 <section class="dn-pane" data-pane="treino" hidden>
                     <div class="dn-section">
                         <h3>🧪 Teste de hunts</h3>
-                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, os abates e o dano recebido, e no fim volta para a de MENOS dano entre as que ficam perto do maior XP/h e manda a tabela no canal de Alertas. Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder (ou, com regiões marcadas, as 3 melhores de cada região marcada, ex. Johto e Orre), até o nível escolhido abaixo (do treinador = inclui hunts acima do líder; ele pode gastar poção ou cair, e a hunt em que cair fica marcada). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
+                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, o gold dos drops (preço no NPC), as poções gastas, as capturas e o dano recebido, e no fim volta para a de MENOS dano entre as que ficam perto do maior XP/h. O resultado fica na tabela abaixo (clique num título para ordenar) e o "Exportar resultado" copia tudo.Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder (ou, com regiões marcadas, as 3 melhores de cada região marcada, ex. Johto e Orre), até o nível escolhido abaixo (do treinador = inclui hunts acima do líder; ele pode gastar poção ou cair, e a hunt em que cair fica marcada). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
                         <label class="dn-field"><span>Hunts (vazio = automático)</span><input id="pg-dn-ht-list" class="dn-input" type="text" placeholder="ex.: gothita, gothitelle, gothorita"></label>
                         <div class="dn-inline" id="pg-dn-ht-areas">Regiões: ${HT_AREAS_ALL.map(a => `<label class="dn-toggle dn-toggle--sm"><input type="checkbox" class="pg-dn-ht-area" value="${a}"><span class="sw"></span>${a}</label>`).join('')} <span class="dn-hint">(nenhuma = a região da hunt atual; mais de uma = a hunt atual + as 3 melhores de cada)</span></div>
                         <div class="dn-inline">Minutos por hunt <input id="pg-dn-ht-min" class="dn-input dn-input--sm" type="number" min="5" max="120" step="1" value="20"></div>
                         <div class="dn-inline">Hunts até o nível <select id="pg-dn-ht-cap" class="dn-input"><option value="treinador">do treinador</option><option value="time">do time (líder)</option></select></div>
                         <div class="dn-inline">Aceitar até <input id="pg-dn-ht-tol" class="dn-input dn-input--sm" type="number" min="0" max="50" step="1" value="10">% menos XP/h para tomar menos dano</div>
                         <div class="dn-status"><span>🧪</span><span id="pg-dn-ht-status"></span></div>
-                        <div class="dn-actions"><button type="button" class="dn-btn dn-btn--primary" id="pg-dn-ht">🧪 Iniciar teste</button></div>
+                        <div id="pg-dn-ht-result" class="dn-ht" hidden></div>
+                        <div class="dn-actions"><button type="button" class="dn-btn dn-btn--primary" id="pg-dn-ht">🧪 Iniciar teste</button><button type="button" class="dn-btn" id="pg-dn-ht-export">📤 Exportar resultado</button></div>
                     </div>
                     <div class="dn-section">
                         <h3>Nível do líder</h3>
@@ -16241,7 +16321,64 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             b.textContent = htActive() ? '■ Parar teste' : '🧪 Iniciar teste';
             b.classList.toggle('dn-btn--danger', htActive());
             b.classList.toggle('dn-btn--primary', !htActive());
+            renderHtTable();
         }
+        // v3.94.0: tabela do último teste (XP/h, gold/h, poções/h, capturas/h, dano/min); clique no título ordena.
+        const HT_COLS = [
+            { k: 'hunt', t: 'Hunt', tip: 'Hunt, região e nível' },
+            { k: 'xpTreinadorPorHora', t: 'XP/h', tip: 'XP do treinador por hora (medido)' },
+            { k: 'goldDropsPorHora', t: 'Gold/h', tip: 'Drops × preço no NPC, por hora. Passe o mouse na linha para ver o líquido (menos poções) e o que a venda automática vende' },
+            { k: 'pocoesPorHora', t: 'Poç/h', tip: 'Poções gastas por hora (queda do estoque na mochila)', low: true },
+            { k: 'capturasPorHora', t: 'Capt/h', tip: 'Capturas com sucesso por hora' },
+            { k: 'danoRecebidoPorMin', t: 'Dano/min', tip: 'Dano recebido pelo líder por minuto', low: true },
+        ];
+        let htSort = { k: 'xpTreinadorPorHora', desc: true };
+        const htFmt = (x) => x == null ? '—' : Math.abs(x) >= 1e6 ? `${(x / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi` : Math.abs(x) >= 1e4 ? `${Math.round(x / 1e3).toLocaleString('pt-BR')} mil` : Math.round(x).toLocaleString('pt-BR');
+        function renderHtTable() {
+            const box = $('#pg-dn-ht-result'), l = htLast();
+            $('#pg-dn-ht-export').disabled = !l;
+            if (!l || !Array.isArray(l.resultados) || !l.resultados.length) { box.hidden = true; box.textContent = ''; return; }
+            const rows = l.resultados.slice().sort((a, b) => {
+                if (htSort.k === 'hunt') return htSort.desc ? String(b.hunt).localeCompare(a.hunt) : String(a.hunt).localeCompare(b.hunt);
+                const x = a[htSort.k], y = b[htSort.k];
+                if (x == null || y == null) return (x == null) - (y == null);   // não medido vai para o fim
+                return htSort.desc ? y - x : x - y;
+            });
+            const ok = l.resultados.filter(r => !r.caiu);
+            const tops = {};
+            for (const c of HT_COLS.slice(1)) { const v = ok.map(r => r[c.k]).filter(x => x != null); if (v.length > 1) tops[c.k] = c.low ? Math.min(...v) : Math.max(...v); }
+            const head = HT_COLS.map(c => `<th data-k="${c.k}" class="${htSort.k === c.k ? 'on' : ''}" title="${escHtml(c.tip)}">${c.t}${htSort.k === c.k ? (htSort.desc ? ' ▾' : ' ▴') : ''}</th>`).join('');
+            const body = rows.map(r => {
+                const obs = r.caiu ? ' ⚠ caiu' : r.motivo ? ` ⚠ ${r.motivo}` : '';
+                const tip = [`${r.minutos} min medidos`, `${r.abatesPorMin} abates/min`, `${htFmt(r.xpPorAbate)} XP por abate`, `XP do líder ${htFmt(r.xpLiderPorHora)}/h`,
+                    r.goldLiquidoPorHora != null ? `gold líquido (drops − poções) ${htFmt(r.goldLiquidoPorHora)}/h` : null,
+                    r.goldVendaPorHora != null ? `a venda automática vende ${htFmt(r.goldVendaPorHora)}/h` : null,
+                    r.custoPocoesPorHora != null ? `poções custam ${htFmt(r.custoPocoesPorHora)} gold/h` : 'poções não medidas',
+                    r.capturas != null ? `${r.capturas} capturas em ${r.tentativasCaptura || 0} bolas${r.shinys ? `, ${r.shinys} shiny` : ''}` : null,
+                    r.vidasPorMin != null ? `${r.vidasPorMin} vidas do líder por minuto` : null,
+                    Array.isArray(r.drops) && r.drops.length ? `drops: ${r.drops.slice(0, 5).map(d => `${d.qtd}× ${d.nome}`).join(', ')}` : null].filter(Boolean).join('\n');
+                const cell = (c) => `<td class="${tops[c.k] != null && r[c.k] === tops[c.k] && !r.caiu ? 'top' : ''}">${htFmt(r[c.k])}</td>`;
+                return `<tr class="${r.hunt === l.melhor ? 'best' : ''}" title="${escHtml(tip)}"><td>${r.hunt === l.melhor ? '🏆 ' : ''}${escHtml(r.hunt)}<span class="sub">${r.regiao ? ` ${escHtml(r.regiao)}` : ''}${r.nivel ? ` lv${r.nivel}` : ''}${escHtml(obs)}</span></td>${HT_COLS.slice(1).map(cell).join('')}</tr>`;
+            }).join('');
+            box.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+            box.hidden = false;
+        }
+        $('#pg-dn-ht-result').addEventListener('click', (e) => {
+            const th = e.target.closest('th[data-k]');
+            if (!th) return;
+            const k = th.dataset.k, col = HT_COLS.find(c => c.k === k);
+            htSort = htSort.k === k ? { k, desc: !htSort.desc } : { k, desc: !(col && col.low) && k !== 'hunt' };
+            renderHtTable();
+        });
+        $('#pg-dn-ht-export').onclick = () => {
+            const o = htExport();
+            if (!o) { flash('🧪 Ainda não há resultado de teste nesta conta.', 'warn'); return; }
+            const txt = JSON.stringify(o, null, 1);
+            copyText(txt).then(ok => {
+                if (ok) flash(`✔ Resultado do teste copiado (${o.resultados.length} hunts). Cole onde quiser com Ctrl+V.`, 'ok', 8000);
+                else { console.log(TAG, 'TESTE DE HUNTS:', txt); flash('⚠ Não copiou; o resultado foi impresso no console.', 'warn'); }
+            });
+        };
         $('#pg-dn-ht').onclick = async () => {
             if (htActive()) { htStop(); flash('■ Teste parado: voltando para a melhor hunt medida até agora.', 'ok', 6000); renderHt(); return; }
             flash('🧪 Escolhendo as hunts…', 'info', 4000);

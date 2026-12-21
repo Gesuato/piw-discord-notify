@@ -36,6 +36,11 @@ window.localStorage.setItem('pgDiscordNotifyCfg', JSON.stringify({
     sellEnabled: true, sellItems: { 1: { keep: 0 } }, autoBuy: true, ballsMin: 0, autoBuyGoldReserve: 5000, cfgVersion: 2,
 }));
 
+// v3.94.0: último teste de hunts guardado (uma linha no formato antigo, sem gold/poções/capturas, e uma no novo)
+window.localStorage.setItem('pgDiscordNotifyHuntTestLast', JSON.stringify({ at: 1800000000000, lider: 'Rhyperior lv1115', minutos: 20, tolerancia: 10, melhor: 'archen', resultados: [
+    { hunt: 'beartic', minutos: 20, abates: 246, abatesPorMin: 12.3, xpPorAbate: 190000, xpTreinadorPorHora: 140400000, xpLiderPorHora: 130000000, danoRecebidoPorMin: 125099, vidasPorMin: 26.1, caiu: false, motivo: null },
+    { hunt: 'archen', regiao: 'johto', nivel: 1000, minutos: 20, abates: 336, abatesPorMin: 16.8, xpPorAbate: 128000, xpTreinadorPorHora: 129600000, xpLiderPorHora: 120000000, danoRecebidoPorMin: 6294, vidasPorMin: 1.3, caiu: false, motivo: null,
+        goldDropsPorHora: 1820000, goldVendaPorHora: 300000, pocoesPorHora: 120, custoPocoesPorHora: 16200, goldLiquidoPorHora: 1803800, pocoes: { 'Ultimate Potion': 40 }, capturas: 4, capturasPorHora: 12, tentativasCaptura: 9, shinys: 0, drops: [{ nome: 'Fossil <Fragment>', qtd: 2, valor: 50000, vende: false }] }] }));
 const log = (m) => console.log(m);
 try { window.eval(src); } catch (e) { console.log('EXC ao carregar: ' + e.stack); process.exit(1); }
 
@@ -63,6 +68,27 @@ setTimeout(() => {
         log('team=' + $('#pg-dn-team').textContent);
         log('daily=' + $('#pg-dn-daily-status').textContent + ' | claimPadrao=' + $('#pg-dn-daily-claim').checked + ' | regioes=' + [...panel.querySelectorAll('.pg-dn-daily-area:checked')].map(c => c.value));
         if ([...panel.querySelectorAll('.pg-dn-daily-area:checked')].map(c => c.value).join('+') !== 'kanto+outland') throw new Error('regiões padrão da daily deviam ser kanto+outland');
+        // v3.94.0: tabela do último teste de hunts, ordenação pelo título e exportar
+        {
+            const linhas = () => [...panel.querySelectorAll('#pg-dn-ht-result tbody tr')].map(tr => tr.children[0].textContent.trim());
+            log('teste de hunts: ' + $('#pg-dn-ht-status').textContent + ' | linhas=' + linhas().join(' / ') + ' | colunas=' + [...panel.querySelectorAll('#pg-dn-ht-result th')].map(t => t.textContent.trim()).join(','));
+            if ($('#pg-dn-ht-result').hidden || linhas().length !== 2 || !/^beartic/.test(linhas()[0]) || !/🏆 archen johto lv1000/.test(linhas()[1])) throw new Error('tabela do teste de hunts: linhas erradas');
+            const archen = panel.querySelectorAll('#pg-dn-ht-result tbody tr')[1];
+            if (archen.children[2].textContent !== '1,8 mi' || archen.children[3].textContent !== '120' || archen.children[4].textContent !== '12' || panel.querySelectorAll('#pg-dn-ht-result tbody tr')[0].children[2].textContent !== '—') throw new Error('tabela do teste de hunts: valores errados: ' + archen.textContent);
+            if (/<Fragment>/.test($('#pg-dn-ht-result').innerHTML)) throw new Error('tabela do teste de hunts: nome de drop sem escape');
+            panel.querySelector('#pg-dn-ht-result th[data-k=danoRecebidoPorMin]').click();
+            if (!/archen/.test(linhas()[0])) throw new Error('ordenar por dano: a de menos dano devia vir primeiro');
+            panel.querySelector('#pg-dn-ht-result th[data-k=goldDropsPorHora]').click();
+            if (!/archen/.test(linhas()[0]) || !/beartic/.test(linhas()[1])) throw new Error('ordenar por gold: não medido vai para o fim');
+            let copiado = null;
+            const antes = window.navigator.clipboard;
+            window.navigator.clipboard = { writeText: (t) => { copiado = t; return Promise.resolve(); } };
+            $('#pg-dn-ht-export').click();
+            window.navigator.clipboard = antes;
+            const exp = JSON.parse(copiado);
+            if (exp._tipo !== 'piw-teste-hunts' || exp.resultados.length !== 2 || /webhook/i.test(copiado)) throw new Error('exportar resultado do teste: conteúdo errado');
+            log('teste de hunts exportado: ' + copiado.length + ' caracteres, versão ' + exp._versao);
+        }
         // v3.87.0: Fast Buy — escreve a lista, aperta "Comprar agora" (na cidade compra na hora; na hunt pede viagem); só esta aba é gravada
         panel.querySelector('.dn-tab[data-tab=fastbuy]').click();
         $('#pg-dn-fb-list').value = '10 Rare Candy 5k gold\ntudo Ultra Ball diamantes\n3 TM 26'; fire($('#pg-dn-fb-list'), 'input');

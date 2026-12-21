@@ -811,6 +811,14 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   kanto/outland/johto/orre/nightmare; fora do Salvar, 5º parâmetro de `htStart`). Nenhuma = a região da hunt atual (4 melhores); uma =
   as 4 melhores dela; mais de uma = hunt atual + as 3 melhores de CADA (`HT_AUTO_MULTI`), a região atual primeiro. Região sem hunt até o
   nível = `semHunt` (aviso no painel). Log `candidatas { regioes, porRegiao, semHunt, estimativa[].regiao }`.
+  v3.94.0 (pedido do usuário em 21/12/2026: "ver gold/h, xp/h, pot/h, captura/h" + exportar para virar página HTML): por hunt o teste mede
+  também `goldDropsPorHora` (loot do `field-kill` × `npcPrice` do items.json; `goldVendaPorHora` = só o que `sellDecision` vende; o jogo NÃO
+  manda gold direto no abate), `pocoesPorHora`/`custoPocoesPorHora`/`goldLiquidoPorHora` (queda do estoque de poções 200–204 entre dois frames
+  `inventory` seguidos — `inv-get` a cada minuto medido, `htOnInventory`; pausa zera a base porque a viagem compra; < 2 min de mochila lida =
+  `null` "não medido"), `capturasPorHora`/`tentativasCaptura`/`shinys` (`htOnCatch` no `catch-result`), `drops[]` (10 de maior valor) e
+  `regiao`/`nivel`. Painel: tabela `#pg-dn-ht-result` (clique no título ordena; verde = melhor da coluna) e botão "📤 Exportar resultado"
+  (`htExport`: JSON `_tipo:'piw-teste-hunts'`, sem config nem canais). O aviso no Discord do fim do teste não sai mais (canal Alertas removido
+  na v3.92.0). Caso no `test/hunttest.test.js` e no `test/ui.smoke.js`.
   Teste: `node test/hunttest.test.js`.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10

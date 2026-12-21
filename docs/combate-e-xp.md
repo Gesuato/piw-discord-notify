@@ -151,7 +151,8 @@ a escolha de Pokémon se valer. O que se sabe:
 - A Minun ficou de fora do teste automático: a nota `htScore` a pôs em 8º.
 - **Poções:** Ultimate Potion cura 3.000 HP (conferido: na Archen o estoque caiu ~2/min com ~6.300 de dano/min). Beartic =
   ~42 por minuto, ~60 mil/dia, ~8 mi de gold/dia — o estoque de 1.770 dura ~42 min. XP a mais não paga.
-- **Gold:** o teste NÃO mede gold. Estimativa = chance × quantidade × `npcPrice` do loot da espécie de Johto (pokeId 15xxx no
+- **Gold:** até a v3.93.0 o teste NÃO media gold (desde a v3.94.0 mede drops × preço no NPC, poções gastas e capturas por hunt;
+  os números desta tabela são da estimativa antiga). Estimativa = chance × quantidade × `npcPrice` do loot da espécie de Johto (pokeId 15xxx no
   `creatures.json`) × abates. Quase tudo vem de 1 item raro de 25.000 por hunt (Permafrost Shard, Fossil Fragment/Gale Plume, Volt
   Capacitor, Mind Orb, Ember Core); a regra "todo drop comum" (teto 500) não os vende — ficam na mochila.
 - `vidasPorMin` saía `null` (HP do líder desconhecido no início): corrigido na v3.86.4 (lido de novo no fim de cada hunt).

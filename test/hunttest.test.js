@@ -45,7 +45,7 @@ function load(init = {}) {
     if (a < 0 || b < 0) throw new Error('marcadores do teste de hunts não encontrados');
     const clock = { now: 1_800_000_000_000 };
     const store = {};
-    const state = { logs: [], hooks: [], switches: [], env: { heal: false, trip: false }, hunt: init.hunt || 'gothita', switching: null,
+    const state = { logs: [], hooks: [], switches: [], sent: [], env: { heal: false, trip: false }, hunt: init.hunt || 'gothita', switching: null,
         team: init.team || [{ name: 'Tyranitar', level: 1324, leader: true, speciesId: 248 }] };
     const ctx = {
         normalize: (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim(),
@@ -58,8 +58,12 @@ function load(init = {}) {
         postWebhook: (kind, payload) => state.hooks.push([kind, payload]),
         playerName: () => 'Treinador',
         healBusy: () => state.env.heal,
+        sendGame: (m) => { state.sent.push(m); return true; },
+        itemsCatalog: new Map([[1, { id: 1, name: 'Mind Orb', npcPrice: 25000 }], [2, { id: 2, name: 'Fur', npcPrice: 100 }]]),
+        sellDecision: (id) => ({ sells: Number(id) === 2 }),
+        SUPPLY_ITEMS: { heal: [{ id: 203, name: 'Hyper Potion', price: 55 }, { id: 204, name: 'Ultimate Potion', price: 135 }] },
         localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
-        Date: { now: () => clock.now },
+        Date: class extends Date { static now() { return clock.now; } },
         window: { __poke: { api: { '/api/characters/me': { character: { level: init.trainerLevel || 0 } } } } },
     };
     const body = src.slice(a, b);
@@ -68,7 +72,7 @@ function load(init = {}) {
         'let team = S.team; let huntSlug = S.hunt; let huntSwitch = null; let tripRunning = false;' +
         'const switchHunt = (slug, t, origem) => { const alvo = htRedirect(slug, origem); if (alvo) { if (huntSlug === alvo && !huntSwitch) return true; slug = alvo; } S.switches.push([slug, origem]); huntSlug = slug; return true; };' +
         body +
-        'return { htStart, htTick, htStop, htActive, htTarget, htOnKill, htOnPokeXp, htOnField, htRedirect, htStatus, htLoad, switchHunt,' +
+        'return { htStart, htTick, htStop, htActive, htTarget, htOnKill, htOnPokeXp, htOnField, htOnInventory, htOnCatch, htExport, htRedirect, htStatus, htLoad, switchHunt,' +
         ' setHunt: (s) => { huntSlug = s; }, getHunt: () => huntSlug, setTrip: (v) => { tripRunning = v; }, last: htLast, TICK: HT_TICK_MS };');
     const api = factory.call({}, ...Object.values(ctx), state);
     return { api, state, clock, store };
@@ -222,6 +226,51 @@ function play(api, clock, minutes, kpm, xpk, dmgPorMin = 0) {
         const t4 = load({});
         const r4 = await t4.api.htStart('', 20, 'time', 10, []);
         assert(r4.ok && r4.list.every(s => !s.startsWith('orre_')), 'nenhuma marcada = só a região da hunt atual');
+    }
+    {
+        // v3.94.0: gold dos drops, poções gastas, capturas e export
+        const t = load({});
+        await t.api.htStart('gothita, fletchinder', 20);
+        const step = () => { t.clock.now += t.api.TICK; t.api.htTick(); };
+        for (let i = 0; i < 13; i++) step();                      // chegada + 1º minuto
+        assert(t.state.sent.some(m => m.type === 'inv-get'), 'medindo: pede a mochila');
+        let pot = 1000;
+        t.api.htOnInventory([{ itemId: 204, quantity: pot }, { itemId: 206, quantity: 5 }]);
+        for (let min = 0; min < 10; min++) {
+            for (let i = 0; i < 12; i++) {
+                step();
+                t.api.htOnKill({ xpGained: 1000, loot: i === 0 ? [{ itemId: 2, name: 'Fur', qty: 3 }] : [] });
+            }
+            if (min === 4) t.api.htOnKill({ xpGained: 1000, loot: [{ itemId: 1, name: 'Mind Orb', qty: 1 }] });
+            pot -= 2;
+            t.api.htOnInventory([{ itemId: 204, quantity: pot }, { itemId: 206, quantity: 5 }]);
+            t.api.htOnCatch({ success: min % 2 === 0, shiny: min === 0 });
+        }
+        // viagem no meio: comprou poção, não pode virar "poção negativa" nem contar o intervalo
+        t.api.setTrip(true); step(); pot += 500; t.api.setTrip(false);
+        step();
+        t.api.htOnInventory([{ itemId: 204, quantity: pot }]);
+        t.api.htStop();
+        const r = t.api.last().resultados[0];
+        assert(r.hunt === 'gothita' && r.regiao === 'johto' && r.nivel === 1000, 'resultado traz região e nível da hunt');
+        assert(Math.abs(r.pocoesPorHora - 120) <= 2 && Math.abs(r.custoPocoesPorHora - 120 * 135) <= 300, 'poções/h pela queda do estoque (2/min = 120/h) e o custo');
+        assert(r.pocoes['Ultimate Potion'] === 20 && r.revivesUsados === 0, 'detalhe por poção; compra na viagem não conta');
+        const goldEsperado = (25000 + 10 * 3 * 100) * 60 / r.minutos;
+        assert(Math.abs(r.goldDropsPorHora - goldEsperado) / goldEsperado < 0.02, 'gold/h = drops × preço no NPC');
+        assert(Math.abs(r.goldVendaPorHora - 3000 * 60 / r.minutos) < 200, 'goldVenda = só o que a venda automática vende');
+        assert(r.goldLiquidoPorHora === r.goldDropsPorHora - r.custoPocoesPorHora, 'líquido = drops − poções');
+        assert(r.capturas === 5 && r.tentativasCaptura === 10 && r.shinys === 1 && Math.abs(r.capturasPorHora - 5 * 60 / r.minutos) < 0.2, 'capturas/h');
+        assert(r.drops[0].nome === 'Mind Orb' && r.drops[0].vende === false && r.drops[1].qtd === 30 && r.drops[1].vende === true, 'drops por valor, com a marca do que vende');
+        const e = t.api.htExport();
+        assert(e && e._tipo === 'piw-teste-hunts' && e._conta === 'Treinador' && e.resultados.length === 1 && JSON.stringify(e).length > 100, 'export leva o resultado inteiro');
+        // sem mochila lida = poções não medidas (null), não zero
+        const u = load({});
+        await u.api.htStart('gothita', 20);
+        play(u.api, u.clock, 6, 10, 1000);
+        u.api.htStop();
+        const ru = u.api.last().resultados[0];
+        assert(ru.pocoesPorHora === null && ru.goldLiquidoPorHora === null && ru.goldDropsPorHora === 0, 'mochila nunca lida: poções "não medido"');
+        assert(load({}).api.htExport() === null, 'sem teste feito não há o que exportar');
     }
     {
         // time não lido
