@@ -15,6 +15,11 @@ const CAT = {
         { slug: 'espeon', name: 'Espeon', level: 1500, area: 'johto', looktype: 4 },
         { slug: 'cerulean', name: 'Cerulean', level: 0, area: 'kanto', looktype: 9 },
         { slug: 'rattata', name: 'Rattata', level: 5, area: 'kanto', looktype: 5 },
+        { slug: 'orre_a', name: 'Orre A', level: 900, area: 'orre', looktype: 6 },
+        { slug: 'orre_b', name: 'Orre B', level: 1000, area: 'orre', looktype: 7 },
+        { slug: 'orre_c', name: 'Orre C', level: 1100, area: 'orre', looktype: 8 },
+        { slug: 'orre_d', name: 'Orre D', level: 1200, area: 'orre', looktype: 10 },
+        { slug: 'orre_alta', name: 'Orre Alta', level: 1400, area: 'orre', looktype: 11 },
     ],
     creatures: [
         { pokeId: 248, name: 'Tyranitar', type1: 'ROCK', type2: 'DARK', baseHp: 100, baseAtk: 134, baseDef: 110, baseSpAtk: 95, baseSpDef: 100, attacks: [
@@ -26,6 +31,11 @@ const CAT = {
         { pokeId: 15662, name: 'Fletchinder', area: 'johto', looktype: 3, type1: 'FIRE', type2: 'FLYING', baseHp: 62, baseDef: 55, baseSpDef: 52, experience: 1508, johtoXpMul: 24.91, johtoTier: 0.667 },
         { pokeId: 15196, name: 'Espeon', area: 'johto', looktype: 4, type1: 'PSYCHIC', baseHp: 65, baseDef: 60, baseSpDef: 95, experience: 2168, johtoXpMul: 50.84, johtoTier: 1 },
         { pokeId: 19, name: 'Rattata', looktype: 5, type1: 'NORMAL', baseHp: 30, baseDef: 35, baseSpDef: 35, experience: 50 },
+        { pokeId: 20001, name: 'Orre A', area: 'orre', looktype: 6, type1: 'FIRE', baseHp: 50, baseDef: 50, baseSpDef: 50, experience: 100, orreXpMul: 10 },
+        { pokeId: 20002, name: 'Orre B', area: 'orre', looktype: 7, type1: 'FIRE', baseHp: 50, baseDef: 50, baseSpDef: 50, experience: 400, orreXpMul: 10 },
+        { pokeId: 20003, name: 'Orre C', area: 'orre', looktype: 8, type1: 'FIRE', baseHp: 50, baseDef: 50, baseSpDef: 50, experience: 300, orreXpMul: 10 },
+        { pokeId: 20004, name: 'Orre D', area: 'orre', looktype: 10, type1: 'FIRE', baseHp: 50, baseDef: 50, baseSpDef: 50, experience: 200, orreXpMul: 10 },
+        { pokeId: 20005, name: 'Orre Alta', area: 'orre', looktype: 11, type1: 'FIRE', baseHp: 50, baseDef: 50, baseSpDef: 50, experience: 900, orreXpMul: 10 },
     ],
 };
 
@@ -190,6 +200,28 @@ function play(api, clock, minutes, kpm, xpk, dmgPorMin = 0) {
         assert(await run(10, 13000, 145000, 1100, 140000) === 'fletchinder', '3% menos XP com 12× menos dano: fica com a de menos dano');
         assert(await run(10, 13000, 145000, 1100, 120000) === 'gothita', '17% menos XP: o XP vence');
         assert(await run(0, 13000, 145000, 1100, 140000) === 'gothita', 'tolerância 0 = maior XP/h');
+    }
+    {
+        // v3.93.0: regiões marcadas — a hunt atual + as 3 melhores de cada região
+        const t = load({});
+        const r = await t.api.htStart('', 20, 'time', 10, ['johto', 'orre']);
+        assert(r.ok && r.list[0] === 'gothita', 'duas regiões: a hunt atual segue em 1º');
+        assert(r.list.includes('gothitelle') && r.list.includes('fletchinder'), 'as de Johto entram');
+        const orre = r.list.filter(s => s.startsWith('orre_'));
+        assert(orre.join() === 'orre_b,orre_c,orre_d', 'Orre: as 3 de maior nota, em ordem; a 4ª fica de fora');
+        assert(!r.list.includes('orre_alta'), 'Orre acima do nível fica de fora');
+        assert(r.list.indexOf('orre_b') > r.list.indexOf('fletchinder'), 'a região atual é testada antes (menos viagem)');
+        const c = t.state.logs.find(l => l[1].fase === 'candidatas')[1];
+        assert(c.regioes.join() === 'johto,orre' && c.porRegiao === 3 && c.estimativa.some(e => e.regiao === 'orre'), 'log traz as regiões e a estimativa de cada uma');
+        const t2 = load({});
+        const r2 = await t2.api.htStart('', 20, 'time', 10, ['orre']);
+        assert(r2.ok && r2.list.join() === 'gothita,orre_b,orre_c,orre_d,orre_a', 'só Orre marcada: hunt atual + as 4 melhores de Orre');
+        const t3 = load({});
+        const r3 = await t3.api.htStart('', 20, 'time', 10, ['johto', 'nightmare', 'inexistente']);
+        assert(r3.ok && r3.semHunt.join() === 'nightmare' && !r3.list.includes('rattata'), 'região sem hunt é avisada; nome inválido é ignorado');
+        const t4 = load({});
+        const r4 = await t4.api.htStart('', 20, 'time', 10, []);
+        assert(r4.ok && r4.list.every(s => !s.startsWith('orre_')), 'nenhuma marcada = só a região da hunt atual');
     }
     {
         // time não lido

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.92.0
+// @version      3.93.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.92.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.93.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8940,6 +8940,8 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     const HT_SWITCH_GAP_MS = 45 * 1000;
     const HT_MAX_TRIES = 4;
     const HT_AUTO_COUNT = 4;          // além da hunt atual
+    const HT_AUTO_MULTI = 3;          // por região, quando há mais de uma marcada (v3.93.0)
+    const HT_AREAS_ALL = ['kanto', 'outland', 'johto', 'orre', 'nightmare'];
     const HT_RATE_SAFETY = 3;         // relógio de parede > 3× o tempo pedido: encerra a hunt com o que tem
     let ht = null;                    // { list[], idx, min, startedAt, from, leader, results{ slug: r }, cur{...} }
     let htCat = null;                 // { hunts[], creatures[] } (map-markers + creatures.json)
@@ -9018,7 +9020,11 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const speed = best / Math.max(1, hp);
         return { xp, speed, score: xp * Math.sqrt(speed), golpe: bestMove, eff: bestEff };
     }
-    async function htCandidates(texto, teto) {
+    function htAreas(v) {
+        const l = Array.isArray(v) ? v : String(v || '').split(/[,\s+]+/);
+        return [...new Set(l.map(x => normalize(x)).filter(x => HT_AREAS_ALL.includes(x)))];
+    }
+    async function htCandidates(texto, teto, regioes) {
         const cat = await htCatalog();
         const hunts = cat.hunts.filter(h => h && h.slug && Number(h.level) > 0);
         const bySlug = new Map(hunts.map(h => [normalize(h.slug), h]));
@@ -9039,22 +9045,34 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const leaderC = cat.creatures.find(c => Number(c.pokeId) === Number(leader.speciesId)) || cat.creatures.find(c => normalize(c.name) === normalize(leader.name) && !c.area);
         if (!leaderC) return { list: [], motivo: `não achei ${leader.name} no catálogo` };
         const cur = normalize(huntSlug || (typeof lastRealHunt === 'string' ? lastRealHunt : '') || '');
-        const area = (bySlug.get(cur) || {}).area || 'kanto';
+        const curArea = (bySlug.get(cur) || {}).area || 'kanto';
+        // v3.93.0 (pedido do usuário em 21/12/2026: "precisamos analisar Orre também"): regiões marcadas no painel; nenhuma = a da
+        // hunt atual. Com mais de uma região entram as HT_AUTO_MULTI melhores de CADA uma (senão a de XP maior tomaria todas as vagas).
+        const areas = htAreas(regioes);
+        if (!areas.length) areas.push(curArea);
+        areas.sort((a, b) => (b === curArea) - (a === curArea));   // a região atual primeiro (menos viagem entre regiões)
+        const porRegiao = areas.length > 1 ? HT_AUTO_MULTI : HT_AUTO_COUNT;
+        const area = areas.join('+');
         const scored = [];
         for (const h of hunts) {
             const s = normalize(h.slug);
-            if (h.area !== area || htSpecial(s) || Number(h.level) > lv) continue;
+            if (!areas.includes(h.area) || htSpecial(s) || Number(h.level) > lv) continue;
             const mob = cat.creatures.find(c => Number(c.looktype) === Number(h.looktype) && (c.area || '') === (h.area === 'kanto' || h.area === 'outland' ? '' : h.area))
                 || cat.creatures.find(c => Number(c.looktype) === Number(h.looktype));
             if (!mob) continue;
-            scored.push(Object.assign({ slug: s }, htScore(h, mob, leaderC, Number(leader.level) || lv)));
+            scored.push(Object.assign({ slug: s, regiao: h.area }, htScore(h, mob, leaderC, Number(leader.level) || lv)));
         }
         scored.sort((a, b) => b.score - a.score);
         const list = [];
         if (bySlug.has(cur) && !htSpecial(cur)) list.push(cur);
-        for (const x of scored) { if (list.length >= HT_AUTO_COUNT + (list.includes(cur) ? 1 : 0)) break; if (!list.includes(x.slug)) list.push(x.slug); }
-        logEvent('teste-hunts', { fase: 'candidatas', area, teto: lv, pelo: lv === teamLv && teto === 'time' ? 'time' : trainerLv ? 'treinador' : 'time (nível do treinador não lido)', nivelTime: teamLv, nivelTreinador: trainerLv || null, lider: htLeaderLabel(), escolhidas: list, estimativa: scored.slice(0, 8).map(x => ({ hunt: x.slug, xpBase: Math.round(x.xp), golpe: x.golpe, eff: x.eff, nota: Math.round(x.score) })) });
-        return { list, motivo: list.length ? null : `nenhuma hunt de ${area} até o nível ${lv}` };
+        const semHunt = [];
+        for (const a of areas) {
+            let n = 0;
+            for (const x of scored) { if (n >= porRegiao) break; if (x.regiao !== a || list.includes(x.slug)) continue; list.push(x.slug); n++; }
+            if (!n && !scored.some(x => x.regiao === a)) semHunt.push(a);
+        }
+        logEvent('teste-hunts', { fase: 'candidatas', area, regioes: areas, porRegiao, semHunt: semHunt.length ? semHunt : undefined, teto: lv, pelo: lv === teamLv && teto === 'time' ? 'time' : trainerLv ? 'treinador' : 'time (nível do treinador não lido)', nivelTime: teamLv, nivelTreinador: trainerLv || null, lider: htLeaderLabel(), escolhidas: list, estimativa: (areas.length > 1 ? areas.flatMap(a => scored.filter(x => x.regiao === a).slice(0, 5)) : scored.slice(0, 8)).map(x => ({ hunt: x.slug, regiao: x.regiao, xpBase: Math.round(x.xp), golpe: x.golpe, eff: x.eff, nota: Math.round(x.score) })) });
+        return { list, semHunt, motivo: list.length ? null : `nenhuma hunt de ${area} até o nível ${lv}` };
     }
 
     // v3.86.2 (pedido do usuário em 11/12/2026: "só precisa não tomar muito dano"): a melhor hunt é a de MENOS dano recebido entre
@@ -9062,17 +9080,18 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     // `pokes`): na hunt quem cobre o dano é a poção, então é o gasto de poção.
     function htTol(v) { if (v == null || String(v).trim() === '') return 10; const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) && n >= 0 && n <= 50 ? n : 10; }
     function htLeaderHp() { const l = teamLeader(); return Number(l && (l.maxHp || (l.stats && l.stats.hp))) || 0; }
-    async function htStart(texto, minutos, teto, tol) {
+    async function htStart(texto, minutos, teto, tol, regioes) {
         if (ht) return { ok: false, motivo: 'já há um teste rodando' };
         const min = Math.max(5, Math.min(120, Math.round(Number(minutos) || 20)));
         let c;
-        try { c = await htCandidates(texto, teto); } catch (err) { return { ok: false, motivo: `catálogo do jogo: ${err?.message || err}` }; }
+        try { c = await htCandidates(texto, teto, regioes); } catch (err) { return { ok: false, motivo: `catálogo do jogo: ${err?.message || err}` }; }
         if (!c.list.length) return { ok: false, motivo: c.motivo };
+        if (ht) return { ok: false, motivo: 'já há um teste rodando' };
         ht = { list: c.list, idx: 0, min, tol: htTol(tol), leaderHp: htLeaderHp(), startedAt: Date.now(), from: normalize(huntSlug || '') || null, leader: htLeaderName(), leaderLabel: htLeaderLabel(), results: {}, cur: null };
         htBegin();
         logEvent('teste-hunts', { fase: 'inicio', hunts: ht.list, minutos: min, lider: ht.leaderLabel });
         htTick();
-        return { ok: true, list: ht.list, min };
+        return { ok: true, list: ht.list, min, semHunt: c.semHunt || [] };
     }
     function htBegin() {
         ht.cur = { slug: htTarget(), since: Date.now(), enteredAt: 0, lastTick: 0, ms: 0, kills: 0, xp: 0, pokeXp: 0, dmg: 0, hits: 0, tries: 0, switchAt: 0, caiu: false };
@@ -14400,8 +14419,9 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 <section class="dn-pane" data-pane="treino" hidden>
                     <div class="dn-section">
                         <h3>🧪 Teste de hunts</h3>
-                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, os abates e o dano recebido, e no fim volta para a de MENOS dano entre as que ficam perto do maior XP/h e manda a tabela no canal de Alertas. Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder, até o nível escolhido abaixo (do treinador = inclui hunts acima do líder; ele pode gastar poção ou cair, e a hunt em que cair fica marcada). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
+                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, os abates e o dano recebido, e no fim volta para a de MENOS dano entre as que ficam perto do maior XP/h e manda a tabela no canal de Alertas. Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder (ou, com regiões marcadas, as 3 melhores de cada região marcada, ex. Johto e Orre), até o nível escolhido abaixo (do treinador = inclui hunts acima do líder; ele pode gastar poção ou cair, e a hunt em que cair fica marcada). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
                         <label class="dn-field"><span>Hunts (vazio = automático)</span><input id="pg-dn-ht-list" class="dn-input" type="text" placeholder="ex.: gothita, gothitelle, gothorita"></label>
+                        <div class="dn-inline" id="pg-dn-ht-areas">Regiões: ${HT_AREAS_ALL.map(a => `<label class="dn-toggle dn-toggle--sm"><input type="checkbox" class="pg-dn-ht-area" value="${a}"><span class="sw"></span>${a}</label>`).join('')} <span class="dn-hint">(nenhuma = a região da hunt atual; mais de uma = a hunt atual + as 3 melhores de cada)</span></div>
                         <div class="dn-inline">Minutos por hunt <input id="pg-dn-ht-min" class="dn-input dn-input--sm" type="number" min="5" max="120" step="1" value="20"></div>
                         <div class="dn-inline">Hunts até o nível <select id="pg-dn-ht-cap" class="dn-input"><option value="treinador">do treinador</option><option value="time">do time (líder)</option></select></div>
                         <div class="dn-inline">Aceitar até <input id="pg-dn-ht-tol" class="dn-input dn-input--sm" type="number" min="0" max="50" step="1" value="10">% menos XP/h para tomar menos dano</div>
@@ -16225,8 +16245,9 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         $('#pg-dn-ht').onclick = async () => {
             if (htActive()) { htStop(); flash('■ Teste parado: voltando para a melhor hunt medida até agora.', 'ok', 6000); renderHt(); return; }
             flash('🧪 Escolhendo as hunts…', 'info', 4000);
-            const r = await htStart($('#pg-dn-ht-list').value, $('#pg-dn-ht-min').value, $('#pg-dn-ht-cap').value, $('#pg-dn-ht-tol').value);
-            if (r.ok) flash(`🧪 Teste iniciado: ${r.list.join(', ')} (${r.min} min cada).`, 'ok', 8000);
+            const r = await htStart($('#pg-dn-ht-list').value, $('#pg-dn-ht-min').value, $('#pg-dn-ht-cap').value, $('#pg-dn-ht-tol').value, [...panel.querySelectorAll('.pg-dn-ht-area:checked')].map(c => c.value));
+            if (r.ok && r.semHunt && r.semHunt.length) flash(`🧪 Teste iniciado: ${r.list.join(', ')} (${r.min} min cada). Sem hunt até o nível escolhido em: ${r.semHunt.join(', ')}.`, 'warn');
+            else if (r.ok) flash(`🧪 Teste iniciado: ${r.list.join(', ')} (${r.min} min cada, ~${Math.round(r.list.length * r.min / 6) / 10} h).`, 'ok', 8000);
             else flash(`🧪 Não comecei o teste: ${r.motivo}.`, 'warn');
             renderHt();
         };
@@ -16449,7 +16470,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // qualquer edição marca "não salvo" e recalcula resumos e badges
         const onEdit = (e) => {
-            if (e.target.closest('#pg-dn-import-box, #pg-dn-route-import-box, #pg-dn-route-share-box, #pg-dn-route-name-box, #pg-dn-snap-box') || e.target.id === 'pg-dn-route-sel' || e.target.id === 'pg-dn-sell-search' || e.target.id === 'pg-dn-raidfam-search' || e.target.id === 'pg-dn-sell-order' || e.target.id === 'pg-dn-boss-key' || e.target.id === 'pg-dn-boss-count' || e.target.id === 'pg-dn-ht-list' || e.target.id === 'pg-dn-ht-min' || e.target.id === 'pg-dn-ht-cap' || e.target.id === 'pg-dn-ht-tol') return;   // v3.86.0: teste de hunts não passa pelo Salvar
+            if (e.target.closest('#pg-dn-import-box, #pg-dn-route-import-box, #pg-dn-route-share-box, #pg-dn-route-name-box, #pg-dn-snap-box') || e.target.id === 'pg-dn-route-sel' || e.target.id === 'pg-dn-sell-search' || e.target.id === 'pg-dn-raidfam-search' || e.target.id === 'pg-dn-sell-order' || e.target.id === 'pg-dn-boss-key' || e.target.id === 'pg-dn-boss-count' || e.target.id === 'pg-dn-ht-list' || e.target.id === 'pg-dn-ht-min' || e.target.id === 'pg-dn-ht-cap' || e.target.id === 'pg-dn-ht-tol' || e.target.closest('#pg-dn-ht-areas')) return;   // v3.86.0: teste de hunts não passa pelo Salvar
             if (!e.target.matches('input, select, textarea')) return;
             dirty = true;
             renderDirty();
