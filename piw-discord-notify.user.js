@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.94.0
+// @version      3.94.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.94.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.94.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -9147,6 +9147,15 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     // base porque a viagem compra) e as CAPTURAS (`catch-result` com sucesso). O jogo não manda gold direto no abate.
     function htItem(id) { return typeof itemsCatalog !== 'undefined' && itemsCatalog ? itemsCatalog.get(Number(id)) || null : null; }
     function htSells(id, it) { try { return typeof sellDecision === 'function' && Boolean(sellDecision(id, it).sells); } catch { return false; } }
+    // v3.94.1 (pedido do usuário em 21/12/2026: "o certo é somar tudo, vou vender os raros depois; Strange Pheromone, Boss Token etc. não
+    // podem ser calculados, é lucky drop"): o Gold/h soma TODO drop pelo preço do NPC, menos os de sorte (os mesmos que nunca vendem
+    // sozinhos, `sellFixedNever`: feromônio, Boss Token, drops e chaves da Dungeon; + Rare Pokémon Picture). Um só deles numa hunt
+    // de 20 min distorceria a comparação. Ficam à parte em `goldSorte`/`dropsSorte`.
+    const HT_LUCKY_NAME = /pherom|feromon|boss\s*token|rare\s*pok[eé]mon\s*picture/i;
+    function htLucky(id, it, nome) {
+        if (HT_LUCKY_NAME.test(String(nome || (it && it.name) || ''))) return true;
+        try { return typeof sellFixedNever === 'function' && Boolean(sellFixedNever(id, it || { name: nome })); } catch { return false; }
+    }
     function htPotion(id) { return (typeof SUPPLY_ITEMS !== 'undefined' && SUPPLY_ITEMS.heal ? SUPPLY_ITEMS.heal : []).find(i => i.id === Number(id)) || null; }
     function htOnKill(m) {
         if (!htMeasuring()) return;
@@ -9158,8 +9167,9 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             const id = Number(l && l.itemId), qty = Number(l && l.qty) || 0;
             if (!(id > 0) || qty <= 0) continue;
             const it = htItem(id), price = Number(it && it.npcPrice) || 0;
-            const d = c.drops[id] || (c.drops[id] = { nome: l.name || (it && it.name) || `Item ${id}`, qtd: 0, valor: 0, vende: price > 0 && htSells(id, it) });
+            const d = c.drops[id] || (c.drops[id] = { nome: l.name || (it && it.name) || `Item ${id}`, qtd: 0, valor: 0, vende: price > 0 && htSells(id, it), sorte: htLucky(id, it, l.name) });
             d.qtd += qty; d.valor += qty * price;
+            if (d.sorte) { c.goldLuck = (c.goldLuck || 0) + qty * price; continue; }   // drop de sorte: fora do Gold/h
             c.gold = (c.gold || 0) + qty * price;
             if (d.vende) c.goldSell = (c.goldSell || 0) + qty * price;
         }
@@ -9210,7 +9220,8 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             goldLiquidoPorHora: potH == null ? null : Math.round((c.gold || 0) * h - (c.potCost || 0) * potH),
             pocoes: c.potBy || {}, minutosPocoes: Math.round((c.potMs || 0) / 6000) / 10, revivesUsados: c.revs || 0,
             capturas: c.caught || 0, capturasPorHora: Math.round((c.caught || 0) * h * 10) / 10, tentativasCaptura: c.catchTry || 0, shinys: c.shiny || 0,
-            drops: Object.values(c.drops || {}).sort((a, b) => b.valor - a.valor || b.qtd - a.qtd).slice(0, 10).map(d => ({ nome: d.nome, qtd: d.qtd, valor: d.valor, vende: Boolean(d.vende) })) };
+            drops: Object.values(c.drops || {}).filter(d => !d.sorte).sort((a, b) => b.valor - a.valor || b.qtd - a.qtd).slice(0, 10).map(d => ({ nome: d.nome, qtd: d.qtd, valor: d.valor, vende: Boolean(d.vende) })),
+            goldSorte: c.goldLuck || 0, dropsSorte: Object.values(c.drops || {}).filter(d => d.sorte).map(d => ({ nome: d.nome, qtd: d.qtd, valor: d.valor })) };
     }
     function htNext(motivo) {
         const c = ht.cur;
@@ -9256,7 +9267,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const l = htLast();
         if (!l) return null;
         return Object.assign({ _tipo: 'piw-teste-hunts', _versao: typeof VERSION !== 'undefined' ? VERSION : null, _exportadoEm: new Date().toISOString(), _conta: playerName() || null,
-            _nota: 'gold = drops x preco no NPC (goldVenda = so o que a venda automatica vende); pocoes = queda do estoque; null = nao medido' }, l);
+            _nota: 'goldDrops = TODOS os drops x preco no NPC, menos os de sorte (Strange Pheromone, Boss Token etc., em dropsSorte/goldSorte); goldVenda = so o que a venda automatica vende hoje; pocoes = queda do estoque; null = nao medido' }, l);
     }
     function htStatus() {
         if (ht && ht.cur) {
@@ -14498,7 +14509,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 <section class="dn-pane" data-pane="treino" hidden>
                     <div class="dn-section">
                         <h3>🧪 Teste de hunts</h3>
-                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, o gold dos drops (preço no NPC), as poções gastas, as capturas e o dano recebido, e no fim volta para a de MENOS dano entre as que ficam perto do maior XP/h. O resultado fica na tabela abaixo (clique num título para ordenar) e o "Exportar resultado" copia tudo.Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder (ou, com regiões marcadas, as 3 melhores de cada região marcada, ex. Johto e Orre), até o nível escolhido abaixo (do treinador = inclui hunts acima do líder; ele pode gastar poção ou cair, e a hunt em que cair fica marcada). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
+                        <p class="dn-help">A conta passa o tempo escolhido em cada hunt, mede o XP real, o gold de todos os drops (preço no NPC, sem os drops de sorte como Strange Pheromone e Boss Token), as poções gastas, as capturas e o dano recebido, e no fim volta para a de MENOS dano entre as que ficam perto do maior XP/h. O resultado fica na tabela abaixo (clique num título para ordenar) e o "Exportar resultado" copia tudo.Lista vazia = a hunt atual + as 4 melhores da mesma região para o líder (ou, com regiões marcadas, as 3 melhores de cada região marcada, ex. Johto e Orre), até o nível escolhido abaixo (do treinador = inclui hunts acima do líder; ele pode gastar poção ou cair, e a hunt em que cair fica marcada). Durante o teste as rotas, a volta da viagem e a cura vão para a hunt do teste; o relógio pausa em viagem, cura, Boss, Invasão e Raid. Se o líder cair, a hunt fica marcada e o teste segue. Não usa o Salvar.</p>
                         <label class="dn-field"><span>Hunts (vazio = automático)</span><input id="pg-dn-ht-list" class="dn-input" type="text" placeholder="ex.: gothita, gothitelle, gothorita"></label>
                         <div class="dn-inline" id="pg-dn-ht-areas">Regiões: ${HT_AREAS_ALL.map(a => `<label class="dn-toggle dn-toggle--sm"><input type="checkbox" class="pg-dn-ht-area" value="${a}"><span class="sw"></span>${a}</label>`).join('')} <span class="dn-hint">(nenhuma = a região da hunt atual; mais de uma = a hunt atual + as 3 melhores de cada)</span></div>
                         <div class="dn-inline">Minutos por hunt <input id="pg-dn-ht-min" class="dn-input dn-input--sm" type="number" min="5" max="120" step="1" value="20"></div>
@@ -16327,7 +16338,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         const HT_COLS = [
             { k: 'hunt', t: 'Hunt', tip: 'Hunt, região e nível' },
             { k: 'xpTreinadorPorHora', t: 'XP/h', tip: 'XP do treinador por hora (medido)' },
-            { k: 'goldDropsPorHora', t: 'Gold/h', tip: 'Drops × preço no NPC, por hora. Passe o mouse na linha para ver o líquido (menos poções) e o que a venda automática vende' },
+            { k: 'goldDropsPorHora', t: 'Gold/h', tip: 'Todos os drops × preço no NPC, por hora (vendidos sozinhos ou não). Drops de sorte (Strange Pheromone, Boss Token etc.) ficam de fora. Passe o mouse na linha para ver o líquido (menos poções)' },
             { k: 'pocoesPorHora', t: 'Poç/h', tip: 'Poções gastas por hora (queda do estoque na mochila)', low: true },
             { k: 'capturasPorHora', t: 'Capt/h', tip: 'Capturas com sucesso por hora' },
             { k: 'danoRecebidoPorMin', t: 'Dano/min', tip: 'Dano recebido pelo líder por minuto', low: true },
@@ -16356,6 +16367,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                     r.custoPocoesPorHora != null ? `poções custam ${htFmt(r.custoPocoesPorHora)} gold/h` : 'poções não medidas',
                     r.capturas != null ? `${r.capturas} capturas em ${r.tentativasCaptura || 0} bolas${r.shinys ? `, ${r.shinys} shiny` : ''}` : null,
                     r.vidasPorMin != null ? `${r.vidasPorMin} vidas do líder por minuto` : null,
+                    Array.isArray(r.dropsSorte) && r.dropsSorte.length ? `drops de sorte (fora do gold/h): ${r.dropsSorte.map(d => `${d.qtd}× ${d.nome}`).join(', ')}` : null,
                     Array.isArray(r.drops) && r.drops.length ? `drops: ${r.drops.slice(0, 5).map(d => `${d.qtd}× ${d.nome}`).join(', ')}` : null].filter(Boolean).join('\n');
                 const cell = (c) => `<td class="${tops[c.k] != null && r[c.k] === tops[c.k] && !r.caiu ? 'top' : ''}">${htFmt(r[c.k])}</td>`;
                 return `<tr class="${r.hunt === l.melhor ? 'best' : ''}" title="${escHtml(tip)}"><td>${r.hunt === l.melhor ? '🏆 ' : ''}${escHtml(r.hunt)}<span class="sub">${r.regiao ? ` ${escHtml(r.regiao)}` : ''}${r.nivel ? ` lv${r.nivel}` : ''}${escHtml(obs)}</span></td>${HT_COLS.slice(1).map(cell).join('')}</tr>`;

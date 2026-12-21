@@ -59,7 +59,8 @@ function load(init = {}) {
         playerName: () => 'Treinador',
         healBusy: () => state.env.heal,
         sendGame: (m) => { state.sent.push(m); return true; },
-        itemsCatalog: new Map([[1, { id: 1, name: 'Mind Orb', npcPrice: 25000 }], [2, { id: 2, name: 'Fur', npcPrice: 100 }]]),
+        itemsCatalog: new Map([[1, { id: 1, name: 'Mind Orb', npcPrice: 25000 }], [2, { id: 2, name: 'Fur', npcPrice: 100 }], [44417, { id: 44417, name: 'Strange Pheromone', npcPrice: 1000000 }], [90322, { id: 90322, name: 'Emerald', npcPrice: 5000 }]]),
+        sellFixedNever: (id) => Number(id) === 90322,
         sellDecision: (id) => ({ sells: Number(id) === 2 }),
         SUPPLY_ITEMS: { heal: [{ id: 203, name: 'Hyper Potion', price: 55 }, { id: 204, name: 'Ultimate Potion', price: 135 }] },
         localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
@@ -241,7 +242,7 @@ function play(api, clock, minutes, kpm, xpk, dmgPorMin = 0) {
                 step();
                 t.api.htOnKill({ xpGained: 1000, loot: i === 0 ? [{ itemId: 2, name: 'Fur', qty: 3 }] : [] });
             }
-            if (min === 4) t.api.htOnKill({ xpGained: 1000, loot: [{ itemId: 1, name: 'Mind Orb', qty: 1 }] });
+            if (min === 4) t.api.htOnKill({ xpGained: 1000, loot: [{ itemId: 1, name: 'Mind Orb', qty: 1 }, { itemId: 44417, name: 'Strange Pheromone', qty: 1 }, { itemId: 90322, name: 'Emerald', qty: 2 }, { itemId: 70000, name: 'Bronze Boss Token', qty: 1 }] });
             pot -= 2;
             t.api.htOnInventory([{ itemId: 204, quantity: pot }, { itemId: 206, quantity: 5 }]);
             t.api.htOnCatch({ success: min % 2 === 0, shiny: min === 0 });
@@ -261,6 +262,7 @@ function play(api, clock, minutes, kpm, xpk, dmgPorMin = 0) {
         assert(r.goldLiquidoPorHora === r.goldDropsPorHora - r.custoPocoesPorHora, 'líquido = drops − poções');
         assert(r.capturas === 5 && r.tentativasCaptura === 10 && r.shinys === 1 && Math.abs(r.capturasPorHora - 5 * 60 / r.minutos) < 0.2, 'capturas/h');
         assert(r.drops[0].nome === 'Mind Orb' && r.drops[0].vende === false && r.drops[1].qtd === 30 && r.drops[1].vende === true, 'drops por valor, com a marca do que vende');
+        assert(r.goldSorte === 1010000 && r.dropsSorte.map(d => d.nome).sort().join() === 'Bronze Boss Token,Emerald,Strange Pheromone' && r.drops.every(d => !/Pheromone|Emerald|Token/.test(d.nome)), 'drops de sorte ficam fora do gold/h, à parte');
         const e = t.api.htExport();
         assert(e && e._tipo === 'piw-teste-hunts' && e._conta === 'Treinador' && e.resultados.length === 1 && JSON.stringify(e).length > 100, 'export leva o resultado inteiro');
         // sem mochila lida = poções não medidas (null), não zero

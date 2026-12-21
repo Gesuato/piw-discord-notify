@@ -819,6 +819,9 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `regiao`/`nivel`. Painel: tabela `#pg-dn-ht-result` (clique no título ordena; verde = melhor da coluna) e botão "📤 Exportar resultado"
   (`htExport`: JSON `_tipo:'piw-teste-hunts'`, sem config nem canais). O aviso no Discord do fim do teste não sai mais (canal Alertas removido
   na v3.92.0). Caso no `test/hunttest.test.js` e no `test/ui.smoke.js`.
+  v3.94.1 (decisão do usuário: "o certo é somar tudo, vou vender os raros depois; Strange Pheromone, Boss Token etc. é lucky drop"): o
+  Gold/h da tabela é `goldDropsPorHora` = TODO drop pelo preço do NPC, MENOS os de sorte (`htLucky`: `sellFixedNever` + feromônio, Boss
+  Token e Rare Pokémon Picture pelo nome), que ficam à parte em `goldSorte`/`dropsSorte`. Não trocar a coluna para o gold da venda automática.
   Teste: `node test/hunttest.test.js`.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10
