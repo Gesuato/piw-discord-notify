@@ -113,7 +113,7 @@ function loadReloadModule(cfg, init) {
     };
     const factory = new Function(...Object.keys(ctx), mod + `
         return {
-            reloadIntervalRange, scheduleReload, reloadTick, reloadStatus, doReload, loadResume, armResume, saveResume,
+            reloadIntervalRange, scheduleReload, reloadTick, reloadStatus, doReload, loadResume, armResume, saveResume, requestReload, requestTick,
             fieldArrived() { lastFieldAt = Date.now(); },
             get lastRealHunt() { return lastRealHunt; },
             set huntSlug(v) { huntSlug = v; },

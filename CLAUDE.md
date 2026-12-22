@@ -351,6 +351,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `noteHuntChange`, `loadLastHunt` até 24 h, log `hunt-lembrada`): com o registro velho (PokeGrid fechado por horas) a
   parada na cidade ainda tem destino em vez de "não sei de que hunt veio". Logs `recarga-retomada { origem }`,
   `recarga-hunt { enviando | jaNaHunt | cura | trocando }`. Teste: `node test/reload.test.js` (casos 8–12) e `daily.test.js`.
+  v3.95.0 (medição de 22/12/2026 no PokeGrid: a memória que cresce em sessão longa é a da placa de vídeo, e 3 recargas devolveram
+  ~2,3 GB): recarga PEDIDA de fora. `window.__pgDnPedeRecarga(origem)` → `requestReload`: vale com a recarga agendada desligada, usa o
+  mesmo `doReload` (guarda a hunt e volta). Ocupada (`reloadBusyReason`), espera pelo `reloadTick` e DESISTE depois de
+  `RELOAD_REQUEST_MAX_MS` (10 min) em vez de recarregar à força (pedido do usuário: conta em boss não pode ser recarregada); quem pediu
+  (o PokeGrid, na medição seguinte) pede de novo. Logs `recarga-pedida`, `recarga-pedida-desistiu`. Caso 13 do `reload.test.js`.
 - Guardar o Pokémon avisado (v3.6.0, levantado no bundle em 24/09/2026): a aba "Pokémon" da loja do NPC vende
   os Pokémon FORA do time (`!team && !starter && !shiny && sellValue > 0`) que não estejam `locked`, via
   `POST /api/game/pokemon/sell { pokeIds }`. O cadeado é `POST /api/game/pokemon/lock { id, locked }` (mesmo

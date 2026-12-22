@@ -153,5 +153,31 @@ const MIN = 60 * 1000;
     api.armResume(3000);
     assert(state.switches.length === 0 && state.logs.some(l => l[0] === 'recarga-hunt' && l[1].trocando === 'geodude'), 'troca em andamento: não reenvia');
 }
+// 13) v3.95.0: recarga pedida de fora (PokeGrid, por memória): vale com a agendada desligada; ocupada espera e desiste
+{
+    const { api, state } = loadReloadModule({ reloadEnabled: false }, { huntSlug: 'pidgey' });
+    assert(api.requestReload('memoria') === 'recarregando' && state.reloads === 1, 'livre: recarrega na hora, mesmo com a agendada desligada');
+    assert(JSON.parse(state.store.pgDiscordNotifyResume).slug === 'pidgey', 'pedido guarda a hunt para voltar');
+    assert(state.logs.some(l => l[0] === 'recarga-pedida' && l[1].origem === 'memoria') && state.logs.some(l => l[0] === 'recarga' && l[1].motivo === 'pedida'), 'logs do pedido');
+}
+{
+    const { api, state, clock } = loadReloadModule({ reloadEnabled: false }, { huntSlug: 'pidgey', sellRunning: true });
+    assert(api.requestReload('memoria') === 'aguardando' && state.reloads === 0, 'ocupada: espera');
+    assert(api.requestReload('memoria') === 'ja-pedida', 'segundo pedido não empilha');
+    clock.now += 5 * MIN;
+    api.reloadTick();
+    assert(state.reloads === 0, 'ainda ocupada aos 5 min: segue esperando');
+    clock.now += 6 * MIN;
+    api.reloadTick();
+    assert(state.reloads === 0 && state.logs.some(l => l[0] === 'recarga-pedida-desistiu' && /venda/.test(l[1].motivo)), 'ocupada por 10 min: desiste, não recarrega à força');
+    api.reloadTick();
+    assert(state.reloads === 0, 'depois de desistir o tique não recarrega');
+    assert(api.requestReload('memoria') === 'aguardando', 'pedido novo é aceito depois da desistência');
+}
+{
+    const { api, state, clock } = loadReloadModule({ reloadEnabled: false }, { huntSlug: 'pidgey', huntSwitch: { slug: 'geodude' } });
+    api.requestReload('memoria');
+    assert(state.reloads === 0, 'troca de hunt em andamento: espera');
+}
 
 console.log('OK reload.test — faixa, adiamento, registro (automático e manual), última hunt lembrada e volta para a hunt');

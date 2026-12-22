@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.94.2
+// @version      3.95.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.94.2';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.95.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -8622,7 +8622,30 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         for (const ev of ['pagehide', 'beforeunload']) window.addEventListener(ev, () => { try { saveResume('tela'); } catch { /* nada a fazer na saída */ } });
     }
+    // v3.95.0: recarga PEDIDA de fora. O PokeGrid mede a memória de cada painel e da placa de vídeo (consumo.csv) e,
+    // passado o limite, chama `window.__pgDnPedeRecarga('memoria')` na página da conta. O pedido vale mesmo com a recarga
+    // agendada desligada e usa o mesmo caminho (guarda a hunt, volta depois). Diferença para a agendada: ocupada (venda,
+    // viagem, cura, boss, invasão, troca) ela ESPERA e, depois de RELOAD_REQUEST_MAX_MS, DESISTE em vez de recarregar
+    // assim mesmo. Medição de 22/12/2026: 3 recargas devolveram ~2,3 GB de memória de vídeo; a conta em boss não podia
+    // ser recarregada. Quem pediu pede de novo na medição seguinte.
+    const RELOAD_REQUEST_MAX_MS = 10 * 60 * 1000;
+    let reloadRequestedAt = 0;
+    function requestReload(origem) {
+        if (reloadRequestedAt) return 'ja-pedida';
+        reloadRequestedAt = Date.now();
+        logEvent('recarga-pedida', { origem: String(origem || 'fora').slice(0, 40), ocupada: reloadBusyReason() });
+        return requestTick() ? 'recarregando' : 'aguardando';
+    }
+    function requestTick() {
+        if (!reloadRequestedAt) return false;
+        const busy = reloadBusyReason();
+        if (!busy) { reloadRequestedAt = 0; doReload('pedida'); return true; }
+        if (Date.now() - reloadRequestedAt >= RELOAD_REQUEST_MAX_MS) { reloadRequestedAt = 0; logEvent('recarga-pedida-desistiu', { motivo: busy }); }
+        return false;
+    }
+    if (typeof window !== 'undefined') { try { window.__pgDnPedeRecarga = (origem) => requestReload(origem); } catch { /* janela sem escrita: fica sem o pedido de fora */ } }
     function reloadTick() {
+        if (requestTick()) return;
         if (!cfg.reloadEnabled) return;
         if (!nextReloadAt) { scheduleReload(); return; }
         if (Date.now() < nextReloadAt) return;
