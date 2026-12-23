@@ -36,6 +36,10 @@ window.localStorage.setItem('pgDiscordNotifyCfg', JSON.stringify({
     sellEnabled: true, sellItems: { 1: { keep: 0 } }, autoBuy: true, ballsMin: 0, autoBuyGoldReserve: 5000, cfgVersion: 2,
 }));
 
+// v3.96.0: contagem de drops de sorte já gravada (uma hunt firme, uma de amostra pequena)
+window.localStorage.setItem('pgDiscordNotifyLuck', JSON.stringify({ since: 1800000000000, hunts: {
+aron: { kills: 12000, ms: 36000000, fer: 9, ferN: 3, tok: 1, tokN: 1, last: 1800000000000 },
+'<b>x': { kills: 300, ms: 1800000, fer: 1, ferN: 1, tok: 0, tokN: 0, last: 1800000000000 } } }));
 // v3.94.0: último teste de hunts guardado (uma linha no formato antigo, sem gold/poções/capturas, e uma no novo)
 window.localStorage.setItem('pgDiscordNotifyHuntTestLast', JSON.stringify({ at: 1800000000000, lider: 'Rhyperior lv1115', minutos: 20, tolerancia: 10, melhor: 'archen', resultados: [
     { hunt: 'beartic', minutos: 20, abates: 246, abatesPorMin: 12.3, xpPorAbate: 190000, xpTreinadorPorHora: 140400000, xpLiderPorHora: 130000000, danoRecebidoPorMin: 125099, vidasPorMin: 26.1, caiu: false, motivo: null },
@@ -88,6 +92,31 @@ setTimeout(() => {
             const exp = JSON.parse(copiado);
             if (exp._tipo !== 'piw-teste-hunts' || exp.resultados.length !== 2 || /webhook/i.test(copiado)) throw new Error('exportar resultado do teste: conteúdo errado');
             log('teste de hunts exportado: ' + copiado.length + ' caracteres, versão ' + exp._versao);
+        }
+        // v3.96.0: tabela dos drops de sorte, ordenação, exportar e zerar com 2 cliques
+        {
+            const linhas = () => [...panel.querySelectorAll('#pg-dn-luck-result tbody tr')].map(tr => tr.children[0].textContent.trim());
+            log('drops de sorte: ' + $('#pg-dn-luck-status').textContent + ' | linhas=' + linhas().join(' / '));
+            if ($('#pg-dn-luck-result').hidden || linhas().length !== 2 || !/^aron/.test(linhas()[0]) || !/^◌ <b>x/.test(linhas()[1])) throw new Error('drops de sorte: linhas erradas: ' + linhas().join(' / '));
+            if (/<b>x/.test($('#pg-dn-luck-result').innerHTML)) throw new Error('drops de sorte: nome da hunt sem escape');
+            const aron = panel.querySelectorAll('#pg-dn-luck-result tbody tr')[0];
+            const cel = [...aron.children].map(c => c.textContent);
+            if (cel[1] !== '1.200' || cel[2] !== '12.000' || cel[3] !== '9' || cel[4] !== '4.000' || cel[5] !== '1' || cel[6] !== '12.000' || cel[7] !== '0,4') throw new Error('drops de sorte: valores errados: ' + cel.join('|'));
+            if (!/12\.300 abates em 2 hunts/.test($('#pg-dn-luck-status').textContent) || !/feromônio: 10 \(1 a cada 3\.075 abates\)/.test($('#pg-dn-luck-status').textContent)) throw new Error('drops de sorte: status errado');
+            panel.querySelector('#pg-dn-luck-result th[data-k=abatesPorFeromonio]').click();
+            if (!/<b>x/.test(linhas()[0])) throw new Error('drops de sorte: ordenar por "1 a cada" devia pôr o menor primeiro');
+            let copiado = null;
+            const antes = window.navigator.clipboard;
+            window.navigator.clipboard = { writeText: (t) => { copiado = t; return Promise.resolve(); } };
+            $('#pg-dn-luck-export').click();
+            window.navigator.clipboard = antes;
+            const exp = JSON.parse(copiado);
+            if (exp._tipo !== 'piw-drops-sorte' || exp.hunts.length !== 2 || exp.total.geral.abates !== 12300 || /webhook/i.test(copiado)) throw new Error('drops de sorte: exportar errado');
+            $('#pg-dn-luck-reset').click();
+            if (linhas().length !== 2 || !/de novo/.test($('#pg-dn-luck-reset').textContent)) throw new Error('drops de sorte: 1º clique não pode zerar');
+            $('#pg-dn-luck-reset').click();
+            if (!$('#pg-dn-luck-result').hidden || !/Nenhum abate/.test($('#pg-dn-luck-status').textContent)) throw new Error('drops de sorte: 2º clique devia zerar');
+            log('drops de sorte: exportado ' + copiado.length + ' caracteres e zerado');
         }
         // v3.87.0: Fast Buy — escreve a lista, aperta "Comprar agora" (na cidade compra na hora; na hunt pede viagem); só esta aba é gravada
         panel.querySelector('.dn-tab[data-tab=fastbuy]').click();

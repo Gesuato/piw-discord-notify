@@ -833,6 +833,23 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   próxima, um passo por tique); com a Cura na Joy ligada ela cura e a volta dela é redirecionada. Última hunt caiu = `htEnd` (cura, depois a
   hunt escolhida; `htRedirect` desvia a volta da cura). Causa não confirmada no log (o teste rodou em outro PC).
   Teste: `node test/hunttest.test.js`.
+- Drops de sorte (v3.96.0, aba Treino → 🍀 Drops de sorte, sem config; módulo `// ---- Drops de sorte (v3.96.0)` logo antes do Teste de
+  hunts; pedido do usuário em 23/12/2026: "encontrar a hunt com o maior número de kills/h e maior chance de dropar Boss Token e Strange
+  Pheromone"). A chance desses dois NÃO é publicada: no `creatures.json` (a MESMA fonte da Pokepedia, que mostra `chance / 1000` em % e só
+  as espécies de `pokeId` < 10000) o feromônio vem com `chance: 0` em toda espécie e o Boss Token não está no loot de nenhuma — o catálogo
+  NÃO prova onde cai (o usuário confirmou que os dois caem em Orre também). Só dá para medir: `luckOnKill` (no `field-kill`, em toda hunt
+  que não seja cidade/pesca/`_boss`/`rocket_`/`raid_`/`dungeon_`) soma por hunt abates, tempo ativo (intervalos entre abates seguidos na
+  mesma hunt de até 2 min) e feromônios/tokens (por id 44417/70000 ou pelo nome), em `localStorage.pgDiscordNotifyLuck` (da conta, fora do
+  cfg; grava a cada 30 s, na hora em drop de sorte e no `pagehide`). Tabela ordenável (`luckRows`: abates/h, "1 a cada N abates", sorte/h;
+  ◌ = menos de `LUCK_SMALL` 5.000 abates), status com a taxa geral e por região (`luckTotals`), "📤 Exportar contagem" (`luckExport`,
+  `_tipo:'piw-drops-sorte'`) e "Zerar contagem" (2 cliques). `python tools/soma-drops-sorte.py` soma os 4 painéis pelo disco (`--extra`
+  junta o export de outro PC). Log `sorte { hunt, item, qtd, abatesNaHunt }` a cada drop. PENDENTE (passo 4): com dados, ver se a chance
+  muda por hunt/região — se não mudar, a melhor hunt é a de mais abates/h; pista não confirmada: 47 espécies de Orre listam o feromônio com
+  quantidade 3–5 (nas outras regiões, 1). Teste: `node test/luck.test.js` (loader próprio) e bloco no `test/ui.smoke.js`.
+  Na mesma versão: **loot regional** — Orre/Johto/Nightmare têm entrada própria no `creatures.json` (`pokeId` ≥ 10000, campo `area`, mesmo
+  looktype e nome da espécie base) com OUTRO loot; `loadHuntCatalog` agora lê o loot delas (`regional(h)`: `huntLootBySlug` e o novo
+  `lootId` do `huntCatalog`, usado por `lootPerKill` no farm, tributo da guild e clã; `speciesId` segue sendo a espécie da Pokédex).
+  Ao cruzar hunt com espécie pelo `looktype`, SEMPRE filtrar pela `area`.
 - Ginásios (v3.45.0, aba própria 🏟 Ginásio (`TABS` id `ginasio`), `cfg.gymEnabled`/`gymBonus`/`gymRedo`/`gymAlerts`; módulo `// ---- Ginásio` antes do
   Auto Boss; protocolo CONFIRMADO no log em 21/10/2026 na conta3, `docs/mensagens-do-jogo.md` → "Ginásio"): 18 ginásios (8 Kanto + 10
   Johto), tudo por REST — `GET /api/game/gyms` (`details[].owned/cooldownMs/bonus.state/npcTeam`, `badges/total`, `badgePerk` = +1% XP

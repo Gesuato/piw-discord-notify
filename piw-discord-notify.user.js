@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.95.0
+// @version      3.96.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.95.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.96.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -2826,10 +2826,14 @@
         // Monstro de cada hunt pelo nome (445 de 451 em 27/09/2026, inclusive as especiais); o resto pelo looktype.
         const porNome = new Map();
         for (const c of creatures) { const k = huntSlugFromName(c.name); if (!porNome.has(k)) porNome.set(k, c); }
+        // v3.96.0: Orre, Johto e Nightmare têm uma entrada PRÓPRIA no creatures.json (pokeId >= 10000, campo `area`) com o mesmo
+        // looktype e o mesmo nome da espécie base, e o loot delas é outro (Treecko 252: Seed 80%; Treecko de Orre 13252: Seed 95% +
+        // Leaf Stone). Até a v3.95.0 o loot dessas hunts era lido da espécie base.
+        const regional = (h) => (byLook.get(Number(h.looktype)) || []).find(c => c.area && String(c.area) === String(h.area || '')) || null;
         huntLootBySlug = new Map();
         for (const h of Array.isArray(mm?.hunts) ? mm.hunts : []) {
             if (!h?.slug || !(Number(h.level) > 0)) continue;
-            const c = porNome.get(huntSlugFromName(h.name)) || porNome.get(huntSlugFromName(h.slug)) || (byLook.get(Number(h.looktype)) || [])[0] || null;
+            const c = regional(h) || porNome.get(huntSlugFromName(h.name)) || porNome.get(huntSlugFromName(h.slug)) || (byLook.get(Number(h.looktype)) || [])[0] || null;
             if (c && Array.isArray(c.loot)) huntLootBySlug.set(normalize(h.slug), c.loot);
         }
         dexTotal = creatures.filter(c => Number(c.pokeId) < 10000).length;
@@ -2838,7 +2842,8 @@
             .map(h => {
                 const cands = (byLook.get(Number(h.looktype)) || []).filter(c => Number(c.pokeId) < 10000).sort((a, b) => Number(a.pokeId) - Number(b.pokeId));
                 const sp = cands.find(c => normalize(c.name) === normalize(h.name)) || cands[0] || byName.get(normalize(h.name)) || null;
-                return { slug: normalize(h.slug), name: String(h.name), level: Number(h.level), area: String(h.area || ''), speciesId: sp ? Number(sp.pokeId) : null, speciesName: sp ? String(sp.name) : null };
+                const reg = regional(h);   // `speciesId` segue sendo a espécie da Pokédex; `lootId` é de quem o loot é lido
+                return { slug: normalize(h.slug), name: String(h.name), level: Number(h.level), area: String(h.area || ''), speciesId: sp ? Number(sp.pokeId) : null, speciesName: sp ? String(sp.name) : null, lootId: reg ? Number(reg.pokeId) : (sp ? Number(sp.pokeId) : null) };
             })
             .sort((a, b) => a.level - b.level || a.slug.localeCompare(b.slug));
         logEvent('captura-catalogo', { hunts: huntCatalog.length, semEspecie: huntCatalog.filter(h => !h.speciesId).length, especies: dexTotal });
@@ -6101,7 +6106,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     function farmHuntFor(e) {
         if (!Array.isArray(huntCatalog)) return null;
         const cap = farmLevelCap();
-        const per = (h) => (typeof lootPerKill === 'function' && h.speciesId ? lootPerKill(h.speciesId, e.item) : 0);
+        const per = (h) => (typeof lootPerKill === 'function' && h.speciesId ? lootPerKill(h.lootId || h.speciesId, e.item) : 0);
         let cands;
         if (e.hunt) {
             const slug = huntSlugFromName(e.hunt), k = normalize(e.hunt);
@@ -6715,7 +6720,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             else if (!Array.isArray(huntCatalog)) motivos.push('mapa de hunts ainda não carregado');
             else {
                 const top = huntCatalog.filter(h => h.speciesId && h.level <= cap && !guildFailed.has(h.slug) && guildAreaOk(h))
-                    .map(h => ({ h, e: typeof lootPerKill === 'function' ? lootPerKill(h.speciesId, t.itemName) : 0 })).filter(x => x.e > 0)
+                    .map(h => ({ h, e: typeof lootPerKill === 'function' ? lootPerKill(h.lootId || h.speciesId, t.itemName) : 0 })).filter(x => x.e > 0)
                     .sort((a, b) => b.e - a.e || a.h.level - b.h.level)[0];
                 if (top) out.push({ kind: 'tributo', slug: top.h.slug, name: top.h.name, level: top.h.level, motivo: `tributo: ${t.itemName} ~${Math.round(top.e * 100) / 100}/abate` });
                 else motivos.push(`nenhuma hunt até lv ${cap} dropa ${t.itemName}`);
@@ -7252,7 +7257,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             const tipos = typeof creatureTypes !== 'undefined' ? (creatureTypes.get(h.speciesId) || []) : [];
             let nota = 0;
             const por = [];
-            for (const i of bases) { const e = lootPerKill(h.speciesId, i.base.name); if (e > 0) { nota += e / i.base.falta; por.push(`${i.base.name} ~${Math.round(e * 10) / 10}/abate`); } }
+            for (const i of bases) { const e = lootPerKill(h.lootId || h.speciesId, i.base.name); if (e > 0) { nota += e / i.base.falta; por.push(`${i.base.name} ~${Math.round(e * 10) / 10}/abate`); } }
             for (const k of m.kills) if (tipos.includes(k.type)) { nota += 1 / k.falta; por.push(`derrotar ${k.type}`); }
             if (nota > 0) rest.push({ hunt: h, nota, motivo: por.join(', ') });
         }
@@ -7266,7 +7271,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         const cap = clanLevelCap();
         return m.items.filter(i => i.base).map(i => {
             const top = huntCatalog.filter(h => h.speciesId && h.level <= cap)
-                .map(h => ({ h, e: lootPerKill(h.speciesId, i.base.name) })).filter(x => x.e > 0)
+                .map(h => ({ h, e: lootPerKill(h.lootId || h.speciesId, i.base.name) })).filter(x => x.e > 0)
                 .sort((a, b) => b.e - a.e || a.h.level - b.h.level).slice(0, 3);
             return { base: i.base.name, top: top.map(x => `${x.h.slug} lv${x.h.level} (~${Math.round(x.e * 10) / 10}/abate)`) };
         });
@@ -8943,6 +8948,120 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             info.family = r.ok;
             info.familyMotivo = r.motivo || null;
         }
+    }
+
+    // ---- Drops de sorte (v3.96.0) ----------------------------------------
+    // Pedido do usuário em 23/12/2026 ("encontrar a hunt com o maior número de kills/h e maior chance de dropar Boss Token e
+    // Strange Pheromone"). A chance desses dois NÃO é publicada: no `creatures.json` (a mesma fonte da Pokepedia) o feromônio vem
+    // com `chance: 0` em toda espécie e o Boss Token não está no loot de nenhuma. Só dá para MEDIR: contador permanente por hunt
+    // (abates, tempo ativo, feromônios e tokens vistos no `field-kill`), em qualquer hunt, sem teste e sem config. Fica em
+    // `localStorage.pgDiscordNotifyLuck` (da conta, fora do cfg; sobrevive à recarga). Tempo ativo = soma dos intervalos entre
+    // abates seguidos na MESMA hunt de até 2 min (viagem, cura e parada não contam). Tabela na aba Treino, "Exportar contagem" e
+    // `python tools/soma-drops-sorte.py` (soma os 4 painéis pelo disco). Hunt com menos de `LUCK_SMALL` abates = amostra pequena.
+    const LUCK_KEY = 'pgDiscordNotifyLuck';
+    const LUCK_GAP_MS = 2 * 60 * 1000;
+    const LUCK_SAVE_MS = 30 * 1000;
+    const LUCK_SMALL = 5000;
+    const LUCK_MIN_MS = 10 * 60 * 1000;   // menos que isso de tempo ativo: abates/h não medido
+    const LUCK_ITEMS = [
+        { k: 'fer', id: 44417, re: /pherom|feromon/i },
+        { k: 'tok', id: 70000, re: /boss\s*token/i },
+    ];
+    let luck = null;
+    let luckSavedAt = 0;
+    let luckDirty = false;
+    let onLuckChange = null;
+
+    function luckSpecial(slug) {
+        const s = normalize(slug || '');
+        return !s || CITY_SLUGS.includes(s) || s === 'pesca' || /_boss$/.test(s) || /^(rocket|raid|dungeon)_/.test(s);
+    }
+    function luckLoad() {
+        let rec = null;
+        try { rec = JSON.parse(localStorage.getItem(LUCK_KEY) || 'null'); } catch { rec = null; }
+        luck = rec && typeof rec === 'object' && rec.hunts && typeof rec.hunts === 'object' ? rec : { since: Date.now(), hunts: {} };
+        if (!(Number(luck.since) > 0)) luck.since = Date.now();
+        luck.lastSlug = null; luck.lastAt = 0;   // intervalo entre cargas não é tempo de hunt
+        return luck;
+    }
+    function luckData() { return luck || luckLoad(); }
+    function luckSave(force) {
+        if (!luck || (!force && (!luckDirty || Date.now() - luckSavedAt < LUCK_SAVE_MS))) return;
+        try { localStorage.setItem(LUCK_KEY, JSON.stringify(luck)); luckSavedAt = Date.now(); luckDirty = false; } catch { /* sem espaço */ }
+    }
+    function luckKind(l) {
+        const id = Number(l && l.itemId), nome = String((l && l.name) || '');
+        const it = LUCK_ITEMS.find(x => x.id === id || x.re.test(nome));
+        return it ? it.k : null;
+    }
+    function luckOnKill(m) {
+        const slug = normalize(huntSlug || '');
+        if (luckSpecial(slug)) return;
+        const d = luckData(), now = Date.now();
+        const h = d.hunts[slug] || (d.hunts[slug] = { kills: 0, ms: 0, fer: 0, ferN: 0, tok: 0, tokN: 0, last: 0 });
+        const gap = now - (d.lastAt || 0);
+        if (d.lastSlug === slug && gap > 0 && gap <= LUCK_GAP_MS) h.ms += gap;
+        d.lastSlug = slug; d.lastAt = now;
+        h.kills++; h.last = now;
+        luckDirty = true;
+        let achou = false;
+        for (const l of (Array.isArray(m && m.loot) ? m.loot : [])) {
+            const k = luckKind(l), qty = Number(l && l.qty) || 0;
+            if (!k || qty <= 0) continue;
+            h[k] += qty; h[`${k}N`]++;
+            achou = true;
+            logEvent('sorte', { hunt: slug, item: l.name || (k === 'fer' ? 'Strange Pheromone' : 'Boss Token'), qtd: qty, abatesNaHunt: h.kills, feromonios: h.fer, tokens: h.tok });
+        }
+        luckSave(achou);
+        if (achou && onLuckChange) { try { onLuckChange(); } catch { /* painel fechado */ } }
+    }
+    // Uma linha por hunt, já com as taxas. `null` = não medido (pouco tempo) ou nunca dropou.
+    function luckRows() {
+        const d = luckData();
+        const cat = typeof huntCatalog !== 'undefined' && Array.isArray(huntCatalog) ? huntCatalog : [];
+        return Object.keys(d.hunts).map(slug => {
+            const h = d.hunts[slug], c = cat.find(x => x.slug === slug) || null;
+            const horas = (Number(h.ms) || 0) / 3600000, medido = (Number(h.ms) || 0) >= LUCK_MIN_MS;
+            const drops = (h.ferN || 0) + (h.tokN || 0);
+            return {
+                hunt: slug, regiao: c ? c.area || null : null, nivel: c ? c.level || null : null,
+                abates: h.kills || 0, horas: Math.round(horas * 100) / 100,
+                abatesPorHora: medido ? Math.round((h.kills || 0) / horas) : null,
+                feromonios: h.fer || 0, dropsFeromonio: h.ferN || 0, tokens: h.tok || 0, dropsToken: h.tokN || 0,
+                abatesPorFeromonio: h.ferN ? Math.round(h.kills / h.ferN) : null,
+                abatesPorToken: h.tokN ? Math.round(h.kills / h.tokN) : null,
+                sortePorHora: medido ? Math.round(drops / horas * 1000) / 1000 : null,
+                amostraPequena: (h.kills || 0) < LUCK_SMALL,
+                ultimoAbate: h.last || null,
+            };
+        }).sort((a, b) => b.abates - a.abates);
+    }
+    // Soma geral e por região: é o que responde se a chance muda de um lugar para outro.
+    function luckTotals(rows) {
+        const soma = (rs) => {
+            const t = { hunts: rs.length, abates: 0, horas: 0, feromonios: 0, dropsFeromonio: 0, tokens: 0, dropsToken: 0 };
+            for (const r of rs) { t.abates += r.abates; t.horas += r.horas; t.feromonios += r.feromonios; t.dropsFeromonio += r.dropsFeromonio; t.tokens += r.tokens; t.dropsToken += r.dropsToken; }
+            t.horas = Math.round(t.horas * 100) / 100;
+            t.abatesPorFeromonio = t.dropsFeromonio ? Math.round(t.abates / t.dropsFeromonio) : null;
+            t.abatesPorToken = t.dropsToken ? Math.round(t.abates / t.dropsToken) : null;
+            return t;
+        };
+        const regioes = {};
+        for (const r of rows) { const k = r.regiao || 'sem região'; (regioes[k] || (regioes[k] = [])).push(r); }
+        return { geral: soma(rows), regioes: Object.fromEntries(Object.keys(regioes).map(k => [k, soma(regioes[k])])) };
+    }
+    // Para colar fora do jogo ou somar com as outras contas. Sem dados da config nem canais.
+    function luckExport() {
+        const rows = luckRows();
+        if (!rows.length) return null;
+        return { _tipo: 'piw-drops-sorte', _versao: typeof VERSION !== 'undefined' ? VERSION : null, _exportadoEm: new Date().toISOString(), _conta: playerName() || null,
+            _nota: 'abates e drops contados no field-kill; horas = tempo ativo (intervalos entre abates de ate 2 min); abatesPorFeromonio/abatesPorToken = 1 drop a cada N abates; null = nao medido ou nunca dropou; amostraPequena = menos de ' + LUCK_SMALL + ' abates',
+            desde: luckData().since, total: luckTotals(rows), hunts: rows };
+    }
+    function luckReset() {
+        luck = { since: Date.now(), hunts: {}, lastSlug: null, lastAt: 0 };
+        luckSave(true);
+        logEvent('sorte-zerado', {});
     }
 
     // ---- Teste de hunts (v3.86.0) -------------------------------------
@@ -13531,7 +13650,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         if (message.type === 'auto-boss') { bossOnFrame(message); return; }   // v3.43.0: Auto Boss do jogo (estado/encerramento)
         if (message.type === 'gym-global') { gymOnGlobal(message); return; }   // v3.45.0: anúncio global do ginásio (só log)
         if (message.type === 'field-teleport-city') { healOnTeleport(); return; }   // o sintético da viagem já saiu acima
-        if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); movesOnKill(message); htOnKill(message); return; }
+        if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); movesOnKill(message); htOnKill(message); luckOnKill(message); return; }
         if (message.type === 'inventory' && Array.isArray(message.items)) { clanOnInventory(message.items); supplyOnInventory(message.items); bossOnInventory(message.items); sellOnInventory(message.items); htOnInventory(message.items); return; }
         if (message.type === 'balls' && message.counts && typeof message.counts === 'object') { handleBalls(message); return; }
         if (message.type === 'pokes' && Array.isArray(message.list)) { logEvent('pokes-frame', { total: message.list.length, time: message.list.filter(p => p && p.team).map(p => `${p.name} lv${p.level}`), hunt: huntSlug || null }); updateTeam(message.list); healOnPokes(message.list); idleOnPokes(message.list);handlePokesList(message.list); pokeSellOnPokes(message.list); catchOnPokes(message.list); evolveOnPokes(message.list); breedOnPokes(message.list); return; }
@@ -14593,6 +14712,13 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <div class="dn-status"><span>🧪</span><span id="pg-dn-ht-status"></span></div>
                         <div id="pg-dn-ht-result" class="dn-ht" hidden></div>
                         <div class="dn-actions"><button type="button" class="dn-btn dn-btn--primary" id="pg-dn-ht">🧪 Iniciar teste</button><button type="button" class="dn-btn" id="pg-dn-ht-export">📤 Exportar resultado</button></div>
+                    </div>
+                    <div class="dn-section">
+                        <h3>🍀 Drops de sorte</h3>
+                        <p class="dn-help">Conta sozinho, em toda hunt, os abates, o tempo de hunt e cada Strange Pheromone e Boss Token que cair. O jogo não publica a chance desses dois, então a resposta vem da contagem: "1 a cada" = um drop a cada tantos abates naquela hunt; "Sorte/h" = drops por hora (abates/h × chance medida). Hunt com menos de 5.000 abates fica marcada ◌ (amostra pequena: um drop de sorte muda tudo). Clique num título para ordenar. Cada conta tem a própria contagem; "Exportar contagem" copia a desta conta.</p>
+                        <div class="dn-status"><span>🍀</span><span id="pg-dn-luck-status"></span></div>
+                        <div id="pg-dn-luck-result" class="dn-ht" hidden></div>
+                        <div class="dn-actions"><button type="button" class="dn-btn" id="pg-dn-luck-export">📤 Exportar contagem</button><button type="button" class="dn-btn" id="pg-dn-luck-reset">Zerar contagem</button></div>
                     </div>
                     <div class="dn-section">
                         <h3>Nível do líder</h3>
@@ -16478,7 +16604,81 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         for (const id of ['#pg-dn-ht-list', '#pg-dn-ht-min', '#pg-dn-ht-cap', '#pg-dn-ht-tol']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } }, true);   // Enter não salva o painel
         onHtChange = () => { if (!panel.hidden) renderHt(); };
         renderHt();
-        setInterval(() => { if (!panel.hidden) renderHt(); }, 15000);
+        setInterval(() => { if (!panel.hidden) { renderHt(); renderLuck(); } }, 15000);
+
+        // ---- Drops de sorte (v3.96.0) ----
+        const LUCK_COLS = [
+            { k: 'hunt', t: 'Hunt', tip: 'Hunt, região e nível' },
+            { k: 'abatesPorHora', t: 'Abates/h', tip: 'Abates por hora de hunt ativa (viagem, cura e parada não contam)' },
+            { k: 'abates', t: 'Abates', tip: 'Abates contados nesta hunt' },
+            { k: 'feromonios', t: 'Ferom.', tip: 'Strange Pheromone que caíram nesta hunt' },
+            { k: 'abatesPorFeromonio', t: '1 a cada', tip: 'Um Strange Pheromone a cada tantos abates (menor = melhor)', low: true },
+            { k: 'tokens', t: 'Tokens', tip: 'Boss Token que caíram nesta hunt' },
+            { k: 'abatesPorToken', t: '1 a cada', tip: 'Um Boss Token a cada tantos abates (menor = melhor)', low: true },
+            { k: 'sortePorHora', t: 'Sorte/h', tip: 'Drops de sorte (feromônio + token) por hora de hunt' },
+        ];
+        let luckSort = { k: 'abatesPorHora', desc: true };
+        let luckCatAsked = false;
+        const luckNum = (x, casas) => x == null ? '—' : Number(x).toLocaleString('pt-BR', { maximumFractionDigits: casas || 0 });
+        function renderLuck() {
+            const box = $('#pg-dn-luck-result'), rows = luckRows();
+            if (!luckCatAsked && rows.length && !huntCatalog) { luckCatAsked = true; loadHuntCatalog().then(() => { if (!panel.hidden) renderLuck(); }).catch(() => { /* sem catálogo: sem região */ }); }
+            $('#pg-dn-luck-export').disabled = !rows.length;
+            if (!rows.length) { box.hidden = true; box.textContent = ''; $('#pg-dn-luck-status').textContent = 'Nenhum abate contado ainda nesta conta.'; return; }
+            const t = luckTotals(rows), g = t.geral;
+            const taxa = (n) => n == null ? 'nenhum ainda' : `1 a cada ${luckNum(n)} abates`;
+            const porRegiao = Object.keys(t.regioes).filter(k => t.regioes[k].dropsFeromonio || t.regioes[k].dropsToken)
+                .map(k => `${k}: ferom. ${t.regioes[k].abatesPorFeromonio ? `1/${luckNum(t.regioes[k].abatesPorFeromonio)}` : '—'}, token ${t.regioes[k].abatesPorToken ? `1/${luckNum(t.regioes[k].abatesPorToken)}` : '—'}`);
+            $('#pg-dn-luck-status').textContent = `${luckNum(g.abates)} abates em ${g.hunts} hunt${g.hunts > 1 ? 's' : ''} desde ${new Date(luckData().since).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} · feromônio: ${g.feromonios} (${taxa(g.abatesPorFeromonio)}) · Boss Token: ${g.tokens} (${taxa(g.abatesPorToken)})${porRegiao.length ? ` · por região — ${porRegiao.join('; ')}` : ''}`;
+            const sorted = rows.slice().sort((a, b) => {
+                if (luckSort.k === 'hunt') return luckSort.desc ? String(b.hunt).localeCompare(a.hunt) : String(a.hunt).localeCompare(b.hunt);
+                const x = a[luckSort.k], y = b[luckSort.k];
+                if (x == null || y == null) return (x == null) - (y == null);   // não medido vai para o fim
+                return luckSort.desc ? y - x : x - y;
+            });
+            const firmes = rows.filter(r => !r.amostraPequena);
+            const tops = {};
+            for (const c of LUCK_COLS.slice(1)) { const v = firmes.map(r => r[c.k]).filter(x => x != null); if (v.length > 1) tops[c.k] = c.low ? Math.min(...v) : Math.max(...v); }
+            const head = LUCK_COLS.map(c => `<th data-k="${c.k}" class="${luckSort.k === c.k ? 'on' : ''}" title="${escHtml(c.tip)}">${c.t}${luckSort.k === c.k ? (luckSort.desc ? ' ▾' : ' ▴') : ''}</th>`).join('');
+            const body = sorted.map(r => {
+                const tip = [`${luckNum(r.horas, 1)} h de hunt ativa`, r.amostraPequena ? 'amostra pequena (menos de 5.000 abates): a taxa ainda não é confiável' : null,
+                    r.dropsFeromonio ? `${r.feromonios} feromônio(s) em ${r.dropsFeromonio} drop(s)` : null, r.dropsToken ? `${r.tokens} token(s) em ${r.dropsToken} drop(s)` : null].filter(Boolean).join('\n');
+                const cell = (c) => `<td class="${tops[c.k] != null && r[c.k] === tops[c.k] && !r.amostraPequena ? 'top' : ''}">${luckNum(r[c.k], c.k === 'sortePorHora' ? 2 : 0)}</td>`;
+                return `<tr title="${escHtml(tip)}"><td>${r.amostraPequena ? '◌ ' : ''}${escHtml(r.hunt)}<span class="sub">${r.regiao ? ` ${escHtml(r.regiao)}` : ''}${r.nivel ? ` lv${r.nivel}` : ''}</span></td>${LUCK_COLS.slice(1).map(cell).join('')}</tr>`;
+            }).join('');
+            box.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+            box.hidden = false;
+        }
+        $('#pg-dn-luck-result').addEventListener('click', (e) => {
+            const th = e.target.closest('th[data-k]');
+            if (!th) return;
+            const k = th.dataset.k, col = LUCK_COLS.find(c => c.k === k);
+            luckSort = luckSort.k === k ? { k, desc: !luckSort.desc } : { k, desc: !(col && col.low) && k !== 'hunt' };
+            renderLuck();
+        });
+        $('#pg-dn-luck-export').onclick = () => {
+            const o = luckExport();
+            if (!o) { flash('🍀 Ainda não há abate contado nesta conta.', 'warn'); return; }
+            const txt = JSON.stringify(o, null, 1);
+            copyText(txt).then(ok => {
+                if (ok) flash(`✔ Contagem copiada (${o.hunts.length} hunts, ${luckNum(o.total.geral.abates)} abates). Cole onde quiser com Ctrl+V.`, 'ok', 8000);
+                else { console.log(TAG, 'DROPS DE SORTE:', txt); flash('⚠ Não copiou; a contagem foi impressa no console.', 'warn'); }
+            });
+        };
+        let luckResetArmed = 0;
+        $('#pg-dn-luck-reset').onclick = () => {
+            const b = $('#pg-dn-luck-reset');
+            if (Date.now() - luckResetArmed > 5000) {   // 2 cliques (nada de window.confirm)
+                luckResetArmed = Date.now(); b.textContent = 'Clique de novo para zerar';
+                setTimeout(() => { if (Date.now() - luckResetArmed >= 5000) b.textContent = 'Zerar contagem'; }, 5100);
+                return;
+            }
+            luckResetArmed = 0; b.textContent = 'Zerar contagem';
+            luckReset(); renderLuck();
+            flash('🍀 Contagem de drops de sorte zerada nesta conta.', 'ok', 6000);
+        };
+        onLuckChange = () => { if (!panel.hidden) renderLuck(); };
+        renderLuck();
 
         // ---- Esperar na cidade (v3.44.0) ----
         function renderHold() {
@@ -17139,6 +17339,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     }
 
     logEvent('script-carregado', { versao: VERSION, familia: familyList().length, guardar: [cfg.depositItems || '', cfg.depositPokes || ''] }); // /log mostra a versão de cada painel
+    luckLoad();   // v3.96.0: contador de drops de sorte por hunt
+    for (const ev of ['pagehide', 'beforeunload']) window.addEventListener(ev, () => luckSave(true));
     htLoad();     // v3.86.0: teste de hunts em andamento na carga anterior continua
     holdLoad();   // v3.44.0: espera na cidade ligada na carga anterior continua (antes de loadResume: a volta da recarga respeita)
     loadResume(); // antes do painel e dos timers: restaura o que a carga anterior guardou
