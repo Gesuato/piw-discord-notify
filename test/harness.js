@@ -321,7 +321,7 @@ function loadBallsModule(cfg, init) {
     if (a < 0 || b < 0 || c < 0) throw new Error('marcadores do módulo de bolas não encontrados no script');
     const mod = src.slice(a, b) + src.slice(c, d);
 
-    const state = { sent: [], hooks: [], logs: [], buys: [] };
+    const state = { sent: [], hooks: [], logs: [], buys: [], calls: [] };
     const ctx = {
         cfg,
         sendGame: (o) => { state.sent.push(o); return true; },
@@ -330,6 +330,7 @@ function loadBallsModule(cfg, init) {
         autoBuyBalls: (id, qty, min) => { state.buys.push({ id, qty, min }); },
         tripRequest: (key, dados, motivo) => { state.buys.push({ id: dados.id, qty: dados.qty, min: dados.min, viagem: key, motivo }); },
         autoBuyAttempted: {},
+        gameApi: (url, opts) => { const body = opts && opts.body ? JSON.parse(opts.body) : null; state.calls.push({ url, body }); return Promise.resolve(init.api ? init.api(url, body) : Object.assign({ isVip: true, autoCatch: true }, body)); },   // v3.97.0: troca da bola do Auto-Catch
         playerName: () => 'Teste',
         setTimeout: (fn) => { fn(); return 1; },
         clearTimeout: () => {},
@@ -338,6 +339,7 @@ function loadBallsModule(cfg, init) {
     const factory = new Function(...Object.keys(ctx), mod + `
         return {
             handleBalls, checkBallStock, ballQty, effectiveBallsMin, watchedBallId,
+            handleAutoHelper, ballSwitchCheck, ballSwitchOnCatch, ballSwitchStatus, ballSwitchOn,
             setLastBall(id) { lastBallId = id; },
             get ballCounts() { return ballCounts; },
             get ballAlerted() { return ballAlerted; },

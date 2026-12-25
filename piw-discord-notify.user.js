@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.96.0
+// @version      3.97.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.96.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.97.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -38,6 +38,9 @@
         ballsWatch: 'auto',     // 'auto' = bola do último catch-result, ou o id da bola ('4')
         autoBuy: false,         // comprar a bola monitorada quando ficar abaixo do limite
         autoBuyQty: 100,        // quantas comprar por vez (1..10000)
+        ballSwitchEnabled: false, // v3.97.0 trocar a bola do Auto-Catch do jogo: preferida enquanto houver, reserva quando acabar
+        ballSwitchFirst: 6,     // ...bola preferida (6 = Idle Ball)
+        ballSwitchSecond: 4,    // ...bola usada quando a preferida acaba (4 = Ultra Ball)
         healBuy: false,         // v3.21.0 refil de poção: comprar na viagem à cidade quando ficar abaixo de healMin
         healItemId: 201,        // poção comprada (200 Small, 201 Great, 202 Ultra, 203 Hyper, 204 Ultimate)
         healMin: 50,            // limite; 0 = compra só quando acabar
@@ -995,7 +998,7 @@
     }
 
     function requestBalls(delayMs) {
-        if (!ballsEnabled()) return;
+        if (!ballsEnabled() && !ballSwitchOn()) return;   // v3.97.0: a troca de bola também precisa do estoque
         clearTimeout(ballsRequestTimer);
         ballsRequestTimer = setTimeout(() => {
             ballsRequestTimer = null;
@@ -1015,7 +1018,126 @@
         const id = watchedBallId();
         if (Date.now() - lastBallsLogAt > 60 * 1000) { lastBallsLogAt = Date.now(); logEvent('balls', { counts, monitorando: id, limite: effectiveBallsMin(), autoBuy: Boolean(cfg.autoBuy) }); } // 1x/min: o log tem 80 linhas
         checkBallStock();
+        ballSwitchCheck();   // v3.97.0: bola do Auto-Catch acabou/voltou?
         if (onBallsChange) { try { onBallsChange(); } catch { /* painel fechado */ } }
+    }
+
+    // ---- Troca da bola do Auto-Catch (v3.97.0) ------------------------------
+    // Pedido do usuário em 25/12/2026 (conta2, Auto-Catch VIP com Idle Ball): "fazer o switch de pokebola quando acabar a
+    // Idle Ball; quando acabar, deve voltar para a Ultra Ball". O Auto-Catch do jogo NÃO troca sozinho: com a bola escolhida
+    // zerada ele só para (a janela Auto Helper mostra "ballGoneWarn"). Bundle de 25/12/2026 (janela ⚙️ Auto Helper):
+    //   estado : `autohelper-get` (socket) -> frame `autohelper { isVip, autoCatch, autoCatchBallId, autoCatchNames,
+    //            autoCatchShiny, autoCatchShinyBallId, balls[{ id, name, quantity, infinite }], autoPotion, ... }`
+    //   troca  : POST /api/game/auto-helper { autoCatchBallId } -> o estado novo; a tela manda `autohelper-refresh` depois.
+    // Formatos ainda NÃO vistos no log: `autohelper-campos` registra as chaves do 1º frame e `bola-troca` a resposta.
+    // Regra: usa a bola preferida (`ballSwitchFirst`, padrão Idle Ball) enquanto houver estoque; zerou = a reserva
+    // (`ballSwitchSecond`, padrão Ultra Ball); a preferida voltou ao estoque = volta para ela. Sem nenhuma das duas não mexe
+    // (a compra automática repõe a reserva e a troca sai no frame `balls` seguinte). Só mexe na bola dos Pokémon normais
+    // (a do shiny fica como está) e nunca liga/desliga o Auto-Catch.
+    const BSW_URL = '/api/game/auto-helper';
+    const BSW_GET_GAP_MS = 30 * 1000;           // mínimo entre dois `autohelper-get`
+    const BSW_STATE_MAX_MS = 10 * 60 * 1000;    // estado mais velho que isto é relido
+    const BSW_RETRY_MS = 60 * 1000;             // mesma troca de novo (o jogo seguiu com a bola antiga)
+    const BSW_FAIL_MS = 5 * 60 * 1000;          // depois de um erro
+    const BSW_SETTLE_MS = 5000;                 // catch-result com a bola antiga logo depois da troca não conta
+    let autoHelper = null;          // último frame `autohelper` (ou a resposta do POST)
+    let autoHelperAt = 0;
+    let autoHelperLogged = false;
+    let bswGetAt = 0;
+    let bswBusy = false;
+    let bswNextAt = 0;
+    let bswLast = null;             // { at, from, to, ok, erro }
+    let bswNote = null;             // por que não está trocando (painel)
+
+    function ballSwitchIds(d) { d = d || cfg; return { first: Number(d.ballSwitchFirst) || 0, second: Number(d.ballSwitchSecond) || 0 }; }
+    function ballSwitchOn(d) { d = d || cfg; const s = ballSwitchIds(d); return Boolean(d.ballSwitchEnabled) && s.first > 0 && s.second > 0 && s.first !== s.second; }
+    // Bola que o Auto-Catch deveria estar usando agora; null = não dá para decidir (sem frame `balls` ou sem as duas).
+    function ballSwitchWant() {
+        const s = ballSwitchIds();
+        const q1 = ballQty(s.first);
+        if (q1 == null) return null;
+        if (q1 > 0) return s.first;
+        return ballQty(s.second) > 0 ? s.second : null;
+    }
+    function ballSwitchAskState() {
+        if (!ballSwitchOn() || Date.now() - bswGetAt < BSW_GET_GAP_MS) return false;
+        bswGetAt = Date.now();
+        return sendGame({ type: 'autohelper-get' }) !== false;
+    }
+    function ballSwitchNotify() { if (onBallsChange) { try { onBallsChange(); } catch { /* painel fechado */ } } }
+    function handleAutoHelper(message) {
+        autoHelper = message;
+        autoHelperAt = Date.now();
+        if (!autoHelperLogged) {
+            autoHelperLogged = true;
+            logEvent('autohelper-campos', { chaves: Object.keys(message), isVip: Boolean(message.isVip), autoCatch: Boolean(message.autoCatch), bola: message.autoCatchBallId ?? null, bolaShiny: message.autoCatchShinyBallId ?? null });
+        }
+        ballSwitchCheck();
+        ballSwitchNotify();
+    }
+    // `catch-result` com `auto: true` diz a bola que o Auto-Catch usa DE VERDADE (shiny tem bola própria: não conta).
+    function ballSwitchOnCatch(message) {
+        if (!ballSwitchOn() || !autoHelper || message.auto !== true || message.shiny || message.ballId == null) return;
+        if (bswLast && Date.now() - bswLast.at < BSW_SETTLE_MS) return;
+        const id = Number(message.ballId) || 0;
+        if (!id || id === (Number(autoHelper.autoCatchBallId) || 0)) return;
+        autoHelper = Object.assign({}, autoHelper, { autoCatchBallId: id });
+        ballSwitchCheck();
+    }
+    function ballSwitchCheck() {
+        if (!ballSwitchOn() || bswBusy) return;
+        if (!autoHelper || Date.now() - autoHelperAt > BSW_STATE_MAX_MS) { ballSwitchAskState(); if (!autoHelper) return; }
+        if (!autoHelper.isVip) { bswNote = 'conta sem VIP: não há Auto-Catch'; return; }
+        if (!autoHelper.autoCatch) { bswNote = 'Auto-Catch desligado no jogo (⚙️ Auto Helper)'; return; }
+        const want = ballSwitchWant();
+        if (want == null) { bswNote = ballsReceived ? 'sem nenhuma das duas bolas no estoque' : null; return; }
+        bswNote = null;
+        const cur = Number(autoHelper.autoCatchBallId) || 0;
+        if (cur === want) return;
+        if (bswLast && bswLast.to === want && Date.now() < bswNextAt) return;   // acabou de pedir esta mesma troca
+        ballSwitchSet(want, cur);
+    }
+    async function ballSwitchSet(id, from) {
+        bswBusy = true;
+        const s = ballSwitchIds();
+        let erro = null, resposta = null;
+        try {
+            const r = await gameApi(BSW_URL, { method: 'POST', body: JSON.stringify({ autoCatchBallId: id }) });
+            if (r && typeof r === 'object') {
+                resposta = Object.keys(r);
+                if (r.autoCatchBallId != null) {
+                    autoHelper = Object.assign({}, autoHelper, r);
+                    autoHelperAt = Date.now();
+                    if (Number(r.autoCatchBallId) !== id) erro = `o jogo manteve ${ballName(Number(r.autoCatchBallId))}`;
+                } else {
+                    autoHelper = Object.assign({}, autoHelper, { autoCatchBallId: id });
+                }
+            }
+            sendGame({ type: 'autohelper-refresh' });   // como a janela do jogo faz depois de todo POST
+        } catch (err) {
+            erro = String(err?.message || err);
+        } finally {
+            bswBusy = false;
+        }
+        bswNextAt = Date.now() + (erro ? BSW_FAIL_MS : BSW_RETRY_MS);
+        bswLast = { at: Date.now(), from, to: id, ok: !erro, erro };
+        logEvent('bola-troca', { de: from || null, para: id, motivo: id === s.first ? 'preferida voltou ao estoque' : 'preferida acabou', estoque: { [s.first]: ballQty(s.first), [s.second]: ballQty(s.second) }, ok: !erro, erro, resposta });
+        ballSwitchNotify();
+    }
+    function ballSwitchStatus(d) {
+        d = d || cfg;
+        if (!d.ballSwitchEnabled) return 'Troca desligada.';
+        if (!ballSwitchOn(d)) return 'Escolha duas bolas diferentes.';
+        if (!cfg.ballSwitchEnabled) return 'Ligada ao salvar.';
+        const s = ballSwitchIds(d);
+        const qtd = (id) => { const q = ballQty(id); return q == null ? '?' : q.toLocaleString('pt-BR'); };
+        const estoque = `${ballName(s.first)}: ${qtd(s.first)} · ${ballName(s.second)}: ${qtd(s.second)}`;
+        if (!autoHelper) return `Esperando o estado do Auto-Catch do jogo · ${estoque}`;
+        if (bswNote) return `Parada: ${bswNote} · ${estoque}`;
+        const cur = Number(autoHelper.autoCatchBallId) || 0;
+        let t = `Auto-Catch com ${cur ? ballName(cur) : 'nenhuma bola'} · ${estoque}`;
+        if (bswLast) t += ` · última troca ${new Date(bswLast.at).toLocaleTimeString('pt-BR')}: ${ballName(bswLast.to)}${bswLast.ok ? '' : ` falhou (${bswLast.erro})`}`;
+        return t;
     }
 
     // ---- Compra automática (REST, mesma API que o jogo usa) --------------
@@ -13653,6 +13775,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); movesOnKill(message); htOnKill(message); luckOnKill(message); return; }
         if (message.type === 'inventory' && Array.isArray(message.items)) { clanOnInventory(message.items); supplyOnInventory(message.items); bossOnInventory(message.items); sellOnInventory(message.items); htOnInventory(message.items); return; }
         if (message.type === 'balls' && message.counts && typeof message.counts === 'object') { handleBalls(message); return; }
+        if (message.type === 'autohelper') { handleAutoHelper(message); return; }   // v3.97.0: estado do Auto-Catch (troca de bola)
         if (message.type === 'pokes' && Array.isArray(message.list)) { logEvent('pokes-frame', { total: message.list.length, time: message.list.filter(p => p && p.team).map(p => `${p.name} lv${p.level}`), hunt: huntSlug || null }); updateTeam(message.list); healOnPokes(message.list); idleOnPokes(message.list);handlePokesList(message.list); pokeSellOnPokes(message.list); catchOnPokes(message.list); evolveOnPokes(message.list); breedOnPokes(message.list); return; }
 
         if (message.type !== 'catch-result') return;
@@ -13663,7 +13786,8 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             lastBallId = Number(message.ballId) || null;
             if (message.ballName && lastBallId) BALL_NAMES[lastBallId] = message.ballName;
         }
-        if (message.success !== true) return;
+        ballSwitchOnCatch(message);   // v3.97.0: bola que o Auto-Catch usa de verdade
+        if (message.success !== true) { if (ballSwitchOn()) requestBalls(BALLS_AFTER_CATCH_MS); return; }   // a falha também gasta bola (a última pode ter ido)
         requestBalls(BALLS_AFTER_CATCH_MS); // a captura consumiu uma bola: atualiza o estoque
 
         const info = extractPokemonInfo(message);
@@ -14432,7 +14556,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             case 'avisos': return (d.webhookUrl || '').trim() ? 'on' : 'danger';
             case 'bolas': {
                 const min = Number(d.ballsMin) || 0;
-                if (!(min > 0 || d.autoBuy) && !supplyOn(d) && !d.healJoyEnabled && !d.cityIdleEnabled) return 'off';
+                if (!(min > 0 || d.autoBuy) && !supplyOn(d) && !d.healJoyEnabled && !d.cityIdleEnabled && !ballSwitchOn(d)) return 'off';
                 if ((d.autoBuy && !min) || !temAlertas) return 'warn';
                 return 'on';
             }
@@ -14515,7 +14639,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         const st = Number(cfg.routeStage) || 0;
         return [
             `Avisos: ${d.notifyEveryCapture ? 'toda captura' : (d.watchList && d.watchList.length ? `lista (${d.watchList.length})` : 'todas')}${d.notifyShiny ? ' + shiny' : ''}${d.lockNotified ? ' + 🔒' : ''}${d.familyNotified ? ' + 📦' : ''}`,
-            `Bolas: ${!((Number(d.ballsMin) || 0) > 0 || d.autoBuy) ? 'desligado' : `${d.ballsWatch && d.ballsWatch !== 'auto' ? ballName(Number(d.ballsWatch)) : 'em uso'} < ${Number(d.ballsMin) || (d.autoBuy ? 1 : 0)}${d.autoBuy ? ' + compra' : ''}`}${supplyOn(d) ? ` · refil: ${supplySlots(d).map(s => `${s.name} < ${s.min}`).join(', ')}` : ''}${d.healJoyEnabled ? ' · Joy' : ''}${d.cityIdleEnabled ? ` · volta da cidade ${Number(d.cityIdleMin) || IDLE_MIN_DEFAULT} min${idleDefaultSlug(d) ? ` (padrão ${idleDefaultSlug(d)})` : ''}` : ''}`,
+            `Bolas: ${!((Number(d.ballsMin) || 0) > 0 || d.autoBuy) ? 'desligado' : `${d.ballsWatch && d.ballsWatch !== 'auto' ? ballName(Number(d.ballsWatch)) : 'em uso'} < ${Number(d.ballsMin) || (d.autoBuy ? 1 : 0)}${d.autoBuy ? ' + compra' : ''}`}${supplyOn(d) ? ` · refil: ${supplySlots(d).map(s => `${s.name} < ${s.min}`).join(', ')}` : ''}${ballSwitchOn(d) ? ` · Auto-Catch: ${ballName(Number(d.ballSwitchFirst))} → ${ballName(Number(d.ballSwitchSecond))}` : ''}${d.healJoyEnabled ? ' · Joy' : ''}${d.cityIdleEnabled ? ` · volta da cidade ${Number(d.cityIdleMin) || IDLE_MIN_DEFAULT} min${idleDefaultSlug(d) ? ` (padrão ${idleDefaultSlug(d)})` : ''}` : ''}`,
             `Venda: ${[d.sellEnabled ? (d.sellRule ? `drops comuns até ${sellRuleMaxPrice(d) ? `${fmtNum(sellRuleMaxPrice(d))} gold` : 'qualquer preço'}${Object.keys(d.sellItems || {}).length ? ` + ${Object.keys(d.sellItems || {}).length} marcados` : ''}` : `${Object.keys(d.sellItems || {}).length} drops marcados`) : '', d.pokeSellEnabled ? `Pokémon (${TIERS.filter(t => pokeSellLimit(d, t.key) > 0).length} raridades${pokeSellKeepQ(d) ? `, guarda ≥ ${pokeSellKeepQ(d)}` : ''})` : '', depositWanted(d) ? 'guardar' : ''].filter(Boolean).join(' + ') || 'desligada'} · viagem ${d.tripEveryMin}${d.tripEveryMaxMin > d.tripEveryMin ? `–${d.tripEveryMaxMin}` : ''} min`,
             `Codex: ${codexOn(d) ? `queima ${codexSpecies(d).length ? codexSpecies(d).join(', ') : 'todas as espécies'} até ${CODEX_LEVEL_NAMES[codexGoal(d)]}${codexMaxQ(d) ? `, qualidade < ${codexMaxQ(d)}` : ''}` : 'desligado'}`,
             `Mercado: ${d.marketEnabled ? (marketList(d).length ? `${marketList(d).filter(marketEntryDone).length}/${marketList(d).length} pedidos, a cada ${marketEveryRange(d).min}${marketEveryRange(d).max > marketEveryRange(d).min ? `–${marketEveryRange(d).max}` : ''} min${marketKeepGold(d) ? `, reserva ${marketKeepGold(d).toLocaleString('pt-BR')} gold` : ''}${marketKeepDiamonds(d) ? `, reserva ${marketKeepDiamonds(d)} diamonds` : ''}${d.marketToFamily ? ', comprado → família' : ''}` : 'sem pedido') : 'desligado'}${d.marketFlipEnabled ? ` · revenda ${marketFlipReady(d) ? `de ${d.marketFlipItem}` : 'incompleta'}` : ''}${d.marketSoldAlert ? ' · avisa vendas' : ''}`,
@@ -14620,6 +14744,12 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
                         <div class="dn-status" id="pg-dn-balls-status"></div>
                         <p class="dn-help warn" id="pg-dn-autobuy-warn" hidden>⚠ Limite 0: compra só quando a bola acabar.</p>
                         <p class="dn-help">Sem "Comprar sozinho", só avisa no Discord quando ficar abaixo do limite (0 = sem aviso). A compra vai na viagem à cidade; bola zerada pede viagem na hora.</p>
+                    </div>
+                    <div class="dn-section">
+                        <h3>🔁 Bola do Auto-Catch <span class="spacer"></span><label class="dn-toggle"><input id="pg-dn-bsw" type="checkbox"><span class="sw"></span>Trocar sozinho</label></h3>
+                        <div class="dn-inline">Usar <select id="pg-dn-bsw-first" class="dn-select" style="flex:1;min-width:100px">${Object.entries(BALL_NAMES).map(([id, n]) => `<option value="${id}">${n}</option>`).join('')}</select> e, quando acabar, <select id="pg-dn-bsw-second" class="dn-select" style="flex:1;min-width:100px">${Object.entries(BALL_NAMES).map(([id, n]) => `<option value="${id}">${n}</option>`).join('')}</select></div>
+                        <div class="dn-status" id="pg-dn-bsw-status"></div>
+                        <p class="dn-help">Muda a bola do Auto-Catch do jogo (⚙️ Auto Helper, só VIP): usa a primeira enquanto houver estoque; acabou, passa para a segunda; a primeira voltou ao estoque, volta para ela. Não mexe na bola do shiny nem liga o Auto-Catch. Para a segunda não acabar, deixe-a em "Bolas" acima com "Comprar sozinho".</p>
                     </div>
 ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <h3>${k.label} <span class="spacer"></span><label class="dn-toggle"><input id="pg-dn-${k.key}-buy" type="checkbox"><span class="sw"></span>Comprar sozinho</label></h3>
@@ -15372,6 +15502,9 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 ballsMin: Math.max(0, parseInt($('#pg-dn-ballsmin').value, 10) || 0),
                 autoBuy: $('#pg-dn-autobuy').checked,
                 autoBuyQty: Math.min(BUY_MAX_QTY, Math.max(1, parseInt($('#pg-dn-autobuy-qty').value, 10) || 100)),
+                ballSwitchEnabled: $('#pg-dn-bsw').checked,
+                ballSwitchFirst: Number($('#pg-dn-bsw-first').value) || 6,
+                ballSwitchSecond: Number($('#pg-dn-bsw-second').value) || 4,
                 ...Object.fromEntries(SUPPLY_KINDS.flatMap(k => [
                     [k.buy, $(`#pg-dn-${k.key}-buy`).checked],
                     [k.id, Number($(`#pg-dn-${k.key}-item`).value) || k.def],
@@ -15486,6 +15619,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             else if (id == null) el.innerHTML = '<span>🎯</span><span class="k">Bola em uso ainda não vista: capture algo.</span>';
             else if (qty == null) el.innerHTML = `<span>🎯</span><span><span class="k">${escHtml(ballName(id))}:</span> estoque ainda não lido</span>`;
             else el.innerHTML = `<span>🎯</span><span><span class="k">${escHtml(ballName(id))}:</span> ${fmtNum(qty)} em estoque</span>${qty < (min || 1) ? '<span class="r" style="color:var(--dn-warn)">abaixo do limite</span>' : ''}`;
+            $('#pg-dn-bsw-status').innerHTML = `<span>🔁</span><span class="k">${escHtml(ballSwitchStatus(d))}</span>`;   // v3.97.0
         }
         onBallsChange = () => { if (!panel.hidden) renderBalls(); };
 
@@ -16726,6 +16860,9 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-ballsmin').value = cfg.ballsMin || 0;
             $('#pg-dn-autobuy').checked = Boolean(cfg.autoBuy);
             $('#pg-dn-autobuy-qty').value = cfg.autoBuyQty || 100;
+            $('#pg-dn-bsw').checked = Boolean(cfg.ballSwitchEnabled);
+            $('#pg-dn-bsw-first').value = String(Number(cfg.ballSwitchFirst) || 6);
+            $('#pg-dn-bsw-second').value = String(Number(cfg.ballSwitchSecond) || 4);
             for (const k of SUPPLY_KINDS) {
                 $(`#pg-dn-${k.key}-buy`).checked = Boolean(cfg[k.buy]);
                 $(`#pg-dn-${k.key}-item`).value = String(Number(cfg[k.id]) || k.def);
@@ -17006,6 +17143,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             lastPokesReqAt = 0; requestPokes(0);
             for (const k of Object.keys(ballAlerted)) delete ballAlerted[k]; // limite mudou: rearma
             for (const k of Object.keys(autoBuyAttempted)) delete autoBuyAttempted[k];
+            bswNextAt = 0; bswLast = null; bswNote = null; bswGetAt = 0; autoHelperAt = 0;   // v3.97.0: troca de bola mudou: relê o Auto-Catch e decide de novo
             requestBalls(0);
             for (const k of Object.keys(supplyAttempted)) delete supplyAttempted[k]; // refil mudou: rearma e relê a mochila
             requestSupplies();

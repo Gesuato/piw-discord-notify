@@ -95,6 +95,18 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   do 1º frame), nunca `ballCounts[id]` direto — a compra automática ficou muda por isso até a v3.13.6. IDs:
   Poke Ball 1, Great Ball 2, Super Ball 3, Ultra Ball 4, Idle Ball 6. O `catch-result` traz `ballId`
   e `ballName` da bola em uso (o script usa isso como bola "automática" do alerta de estoque).
+- Troca da bola do Auto-Catch (v3.97.0, aba Compras → 🔁 Bola do Auto-Catch, `cfg.ballSwitchEnabled`/`ballSwitchFirst` (padrão 6 Idle
+  Ball)/`ballSwitchSecond` (padrão 4 Ultra Ball); módulo `// ---- Troca da bola do Auto-Catch` dentro do recorte do `loadBallsModule`;
+  pedido do usuário em 25/12/2026, conta2: "switch de pokebola quando acabar a Idle Ball; voltar para a Ultra Ball"; bundle de
+  25/12/2026, formatos ainda NÃO vistos no log — `autohelper-campos`, `bola-troca`): o Auto-Catch VIP do jogo NÃO troca sozinho (bola
+  zerada = para, a janela ⚙️ Auto Helper mostra `ballGoneWarn`). Estado: `autohelper-get` (socket) → frame `autohelper { isVip, autoCatch,
+  autoCatchBallId, autoCatchNames, autoCatchShiny, autoCatchShinyBallId, balls[{ id, name, quantity, infinite }], autoPotion,
+  autoPotionThreshold, autoPotionItemId, potions[], pokeCount, pokeCapacity }`; troca: `POST /api/game/auto-helper { autoCatchBallId }`
+  (campos parciais; devolve o estado) + `autohelper-refresh` no socket, como a tela. `ballSwitchCheck` (em todo frame `balls` e
+  `autohelper`): preferida com estoque = ela; zerada = a reserva; preferida de volta = volta; sem as duas, sem VIP ou com o Auto-Catch
+  desligado NÃO mexe (nunca liga o Auto-Catch nem toca na bola do shiny). `catch-result { auto: true }` corrige a bola em uso
+  (`ballSwitchOnCatch`); mesma troca de novo só depois de 1 min (5 min após erro). Com a troca ligada o `balls-get` roda mesmo com o
+  alerta desligado e também depois de captura que falhou. Sem aviso no Discord (só log e status no painel). Casos 6 do `test/balls.test.js`.
 - Refil de poções e revives (v3.21.0, aba Compras, módulo `// ---- Refil de poções e revives` entre a compra de bolas e a
   venda de drops): mochila pelo frame `inventory` (`supplyOnInventory`, ausente = 0 depois do 1º frame), compra na viagem
   (tarefa `suprimentos`, `supplyCityWork`) com `POST /api/game/shop/buy { itemId, qty }` via `buyFromShop('item', ...)`

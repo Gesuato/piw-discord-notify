@@ -18,7 +18,7 @@ function boot(cfg, extra) {
 const rica = {
   webhookUrl: 'https://discord.com/api/webhooks/1/a', webhookShiny: '', webhookAlerts: '', webhookLevel: '', webhookHuman: '', webhookBuy: 'https://discord.com/api/webhooks/6/f',
   watchList: ['dratini', 'larvitar'], notifyEveryCapture: true, notifyShiny: false, lockNotified: true, familyNotified: true, minTier: 'epic', minIv: 150, minTierIv: 120,
-  ballsMin: 200, ballsWatch: '4', autoBuy: true, autoBuyQty: 500, sellEnabled: true, sellItems: { 39: { keep: 5 } }, sellRule: false, sellRuleMaxPrice: 800, sellNever: [120],
+  ballsMin: 200, ballsWatch: '4', autoBuy: true, autoBuyQty: 500, ballSwitchEnabled: true, ballSwitchFirst: 3, ballSwitchSecond: 1, sellEnabled: true, sellItems: { 39: { keep: 5 } }, sellRule: false, sellRuleMaxPrice: 800, sellNever: [120],
   pokeSellEnabled: true, pokeSellLimits: { common: 100, legendary: 140 }, pokeSellKeepQuality: 1.79, codexEnabled: true, codexSpecies: 'rhyhorn, phanpy', codexLevel: 2, codexMaxQuality: 1.5, boxAlertAt: 150, levelAlertAt: 30, levelSwap: true, routeSwapMode: 'etapa', routeEnabled: true, route: [{ slug: 'pidgey', level: 10 }], routeStage: 0,
   routes: { A: { route: [{ slug: 'pidgey', level: 10 }], stage: 0 } }, routeName: 'A', catchRouteEnabled: false, catchRouteAreas: ['kanto', 'orre'], catchRouteMaxLevel: 30, catchRouteAuto: true, catchRouteBall: '4',
   catchRouteSkipped: ['abra'], catchRouteDone: [16, 19], dailyEnabled: true, dailyClaim: false, dailyReturnSlug: 'larvitar', tripCity: 'pewter', tripMinGapMin: 5, tripEveryMin: 12, tripEveryMaxMin: 20,

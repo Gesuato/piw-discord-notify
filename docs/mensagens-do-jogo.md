@@ -76,6 +76,13 @@ e `error { message }` (resposta de ação recusada; o script os trata em `handle
   revives `revive`). Usado no refil de poções e revives (v3.21.0). Usar item: `use-heal { itemId }` (socket) para `heal`
   e `revive` (inventário do jogo).
 
+- Auto Helper (janela ⚙️ do HUD; levantado em 25/12/2026, usado pela troca da bola do Auto-Catch, v3.97.0; ainda não visto no log):
+  `autohelper-get` → frame `autohelper { isVip, isCreator, autoCatch, autoCatchBallId, autoCatchNames, autoCatchShiny,
+  autoCatchShinyBallId, balls:[{ id, name, iconUrl, quantity, infinite }], autoPotion, autoPotionThreshold (25..90), autoPotionItemId
+  (0 = a melhor), potions:[{ id, name, quantity, infinite }], pokeCount, pokeCapacity }`; `POST /api/game/auto-helper { <um ou mais
+  desses campos> }` → o estado novo, e a tela manda `autohelper-refresh` em seguida. Bola escolhida que acabou some de `balls` e o
+  Auto-Catch para (aviso `ballGoneWarn`); a tela relê o estado a cada 60 s com a janela aberta.
+
 - `POST /api/game/pokemon/lock { id, locked }` — cadeado do Pokémon (loja e mercado mostram 🔒; a venda em lote
   da loja exclui os travados). Usado pelo script em `lockPokemon`.
 - `POST /api/game/pokemon/sell { pokeIds:[...] }` → `{ gold, goldGained, sold }` — venda em lote da aba "Pokémon"
