@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.97.0
+// @version      3.98.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.97.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.98.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -97,6 +97,7 @@
         levelSwap: false,       // ao atingir, trocar o líder pelo próximo do time abaixo do nível
         routeEnabled: false,    // seguir a rota de treino (etapas hunt + nível); implica levelSwap
         route: [],              // [{ slug, level }] em ordem
+        routeBy: 'lider',       // v3.98.0: 'lider' = o nível da etapa é o do Pokémon líder; 'treinador' = o do treinador (sem troca de líder)
         routeSwapMode: 'fim',   // v3.89.0: 'fim' = o líder faz a rota inteira e só então passa para o próximo; 'etapa' = todo o time em cada etapa
         routeStage: 0,          // índice da etapa atual (persistido; >= route.length = concluída)
         routes: {},             // rotas salvas: nome -> { route, stage } (v3.9.0). route/routeStage acima = a ATIVA
@@ -596,13 +597,15 @@
     function routeList() { return Array.isArray(cfg.route) ? cfg.route.filter(r => r && r.slug && Number(r.level) > 0) : []; }
     function routeActive() { return Boolean(cfg.routeEnabled) && routeList().length > 0 && (Number(cfg.routeStage) || 0) < routeList().length; }
     function routeStep() { return routeActive() ? routeList()[Number(cfg.routeStage) || 0] : null; }
+    // v3.98.0: etapa que vale para o LÍDER (rota pelo nível do treinador não mexe no alvo nem na troca de líder).
+    function leaderRouteStep() { return cfg.routeBy === 'treinador' ? null : routeStep(); }
     function levelTarget() {
-        const st = routeStep();
+        const st = leaderRouteStep();
         if (st) return Math.max(0, Number(st.level) || 0);
         return Math.max(0, Number(cfg.levelAlertAt) || 0);
     }
     function levelEnabled() { return levelTarget() > 0; }
-    function swapEnabled() { return Boolean(cfg.levelSwap) || routeActive(); }
+    function swapEnabled() { return Boolean(cfg.levelSwap) || (routeActive() && cfg.routeBy !== 'treinador'); }
     // v3.89.0 (pedido do usuário em 16/12/2026): com a rota, por padrão o líder faz TODAS as etapas e só no fim da última passa o
     // posto para o próximo do time, que começa na 1ª etapa acima do nível dele. 'etapa' = comportamento antigo (time todo por etapa).
     function routeSwapAtEnd() { return cfg.routeSwapMode !== 'etapa'; }
@@ -618,7 +621,8 @@
         const i = Number(cfg.routeStage) || 0;
         const nome = cfg.routeName ? `"${cfg.routeName}" ` : '';
         if (i >= lista.length) return `Rota ${nome}concluída (${lista.length} etapas). "Reiniciar rota" para começar de novo.`;
-        return `${cfg.routeEnabled ? 'Rota' : 'Rota desligada'} ${nome}· etapa ${i + 1}/${lista.length}: ${lista[i].slug} até lv ${lista[i].level}`;
+        const trein = cfg.routeBy === 'treinador' ? ` do treinador${trainerLevelNow() ? ` (hoje lv ${trainerLevelNow()})` : ''}` : '';
+        return `${cfg.routeEnabled ? 'Rota' : 'Rota desligada'} ${nome}· etapa ${i + 1}/${lista.length}: ${lista[i].slug} até lv ${lista[i].level}${trein}`;
     }
 
     // Rotas nomeadas (v3.9.0): cfg.routes[nome] = { route, stage }; cfg.route/routeStage/routeName = a ativa.
@@ -645,6 +649,7 @@
         saveCfg(cfg);
         logEvent('rota-ativa', { nome: name, etapa: cfg.routeStage + 1, etapas: routeList().length });
         lastPokesReqAt = 0; requestPokes(0);
+        trainerRouteKick('rota ativa');
         if (onTeamChange) { try { onTeamChange(); } catch { /* painel fechado */ } }
         return true;
     }
@@ -766,7 +771,7 @@
         const alvo = levelTarget();
         const lider = teamLeader();
         if (!lider || !lider.id || lider.level < alvo || levelAlerted.has(lider.id)) return;
-        if (routeStep() && routeSwapAtEnd()) { routeLeaderReached(lider, alvo); return; }
+        if (leaderRouteStep() && routeSwapAtEnd()) { routeLeaderReached(lider, alvo); return; }
         levelAlerted.add(lider.id);
         const who = playerName();
         const mention = cfg.mentionUserId ? `<@${cfg.mentionUserId}> ` : '';
@@ -774,7 +779,7 @@
         const swap = swapEnabled();
         const proximo = swap ? team.find(p => p.id !== lider.id && p.level < alvo) || null : null;
         const faltam = team.filter(p => p.id !== lider.id && p.level < alvo).length;
-        const etapa = routeStep();
+        const etapa = leaderRouteStep();
         const proxEtapa = etapa ? routeList()[(Number(cfg.routeStage) || 0) + 1] || null : null;
         let acao;
         if (!swap) acao = faltam ? `Troca automática desligada; ${faltam} do time ainda abaixo de ${alvo}.` : 'Todos do time já estão no nível.';
@@ -948,6 +953,114 @@
         if (origem === 'breeding') breedHuntHuntFailed(slug);   // v3.74.0
         if (origem === 'invasao-volta') invHuntFailed(slug, origem);
         if (origem === 'raid-volta') raidHuntFailed(slug);   // v3.64.0
+    }
+
+    // ---- rota pelo nível do TREINADOR (v3.98.0) ----
+    // Pedido do usuário em 28/12/2026: "Pokémon lv 1000 e treinador lv 1: seguir a rota de acordo com o nível do treinador".
+    // cfg.routeBy = 'treinador': o nível de cada etapa é o do TREINADOR; fechou = próxima hunt (pula as que ele já passou).
+    // Não troca o líder nem olha o nível dele (o alerta/troca por nível do campo "Nível" seguem valendo à parte).
+    // Nível lido por REST (`GET /api/characters/me` → character.level, o mesmo objeto que a tela guarda em `__poke.api`):
+    // a cada 2 min com a rota ligada e logo depois de um abate com `leveledUp`. Não usa o `level` do field-kill para decidir
+    // (não está confirmado se é o do treinador ou o do líder; fica só no log `treinador-abate`).
+    const TRAINER_READ_MS = 2 * 60 * 1000;
+    const TRAINER_READ_GAP_MS = 15 * 1000;
+    let trainerLevel = 0;           // último nível lido por REST
+    let trainerReadAt = 0;
+    let trainerReading = false;
+    let trainerFieldsLogged = false;
+    let trainerKillLogged = false;
+    let trainerWaitLogAt = 0;
+
+    function routeByTrainer() { return cfg.routeBy === 'treinador'; }
+    function trainerRouteOn() { return routeActive() && routeByTrainer(); }
+    function trainerLevelNow() {
+        let tela = 0;
+        try { tela = Number(window.__poke?.api?.['/api/characters/me']?.character?.level) || 0; } catch { tela = 0; }
+        return Math.max(trainerLevel, tela);   // nível não desce: vale o maior entre a leitura e o que a tela guarda
+    }
+    function trainerSetLevel(lv, fonte) {
+        lv = Math.floor(Number(lv) || 0);
+        if (lv <= 0 || lv === trainerLevel) return;
+        logEvent('treinador-nivel', { nivel: lv, antes: trainerLevel || null, fonte });
+        trainerLevel = lv;
+        if (onTeamChange) { try { onTeamChange(); } catch { /* painel fechado */ } }
+    }
+    async function trainerRead(motivo) {
+        if (trainerReading || typeof gameApi !== 'function') return false;
+        trainerReading = true;
+        trainerReadAt = Date.now();
+        try {
+            const r = await gameApi('/api/characters/me');
+            const c = (r && typeof r.character === 'object' && r.character) || r || {};
+            if (!trainerFieldsLogged) { trainerFieldsLogged = true; logEvent('treinador-campos', { motivo, raiz: Object.keys(r || {}).slice(0, 30), character: Object.keys(c).slice(0, 40), level: c.level ?? null }); }
+            trainerSetLevel(c.level, 'rest');
+            return true;
+        } catch (err) {
+            logEvent('treinador-erro', { motivo, erro: String(err?.message || err) });
+            return false;
+        } finally { trainerReading = false; }
+    }
+    // Quem está mandando na conta agora: a troca de hunt da rota espera (a etapa só avança quando der para trocar).
+    function trainerRouteWait() {
+        if (typeof holdReason === 'function' && holdReason()) return holdReason();
+        if (typeof bossBusy === 'function' && bossBusy()) return 'Auto Boss em andamento';
+        if (typeof invBusyReason === 'function' && invBusyReason()) return invBusyReason();
+        if (typeof tripRunning !== 'undefined' && tripRunning) return 'viagem à cidade em andamento';
+        if (typeof healBusy === 'function' && healBusy()) return 'cura na Nurse Joy em andamento';
+        if (huntSwitch) return `troca para ${huntSwitch.slug} em andamento`;
+        if (typeof dailyWantsHunt === 'function' && dailyWantsHunt()) return 'Daily Kill em andamento';
+        return null;
+    }
+    function trainerRouteCheck() {
+        if (!trainerRouteOn()) return false;
+        const lv = trainerLevelNow();
+        if (!lv) return false;
+        const lista = routeList();
+        const i = Number(cfg.routeStage) || 0;
+        const j = routeStageFor(lv, i);
+        if (j === i) return false;
+        const motivo = trainerRouteWait();
+        if (motivo) {
+            if (Date.now() - trainerWaitLogAt > 5 * 60 * 1000) { trainerWaitLogAt = Date.now(); logEvent('rota-treinador-espera', { treinador: lv, etapa: i + 1, motivo }); }
+            return false;
+        }
+        const etapa = lista[i];
+        const prox = lista[j] || null;
+        const who = playerName();
+        const mention = cfg.mentionUserId ? `<@${cfg.mentionUserId}> ` : '';
+        const acao = prox
+            ? `🏁 Etapa ${i + 1} concluída (${etapa.slug}, treinador lv ${etapa.level}). Indo para **${prox.slug}** até o treinador chegar ao lv ${prox.level}...`
+            : `🏁 Rota concluída: treinador no nível ${lv} (última etapa: ${lista[lista.length - 1].slug}, lv ${lista[lista.length - 1].level}).`;
+        cfg.routeStage = j;
+        saveCfg(cfg);
+        logEvent('rota', { etapaConcluida: i + 1, proxima: prox ? prox.slug : null, etapa: prox ? j + 1 : null, treinador: lv, modo: 'treinador' });
+        postWebhook('level', {
+            content: `${mention}🎯 ${who ? `**${who}**` : 'Sua conta'}: o treinador chegou ao nível **${lv}**`,
+            username: 'Poke Idle World',
+            embeds: [{ title: `Treinador no nível ${lv}`, description: (who ? `Conta: ${who}\n` : '') + acao + `\nEm ${new Date().toLocaleString('pt-BR')}`, color: prox ? 0x5865f2 : 0x57f287 }],
+        }, { evento: 'nivel-treinador', level: lv });
+        if (onTeamChange) { try { onTeamChange(); } catch { /* painel fechado */ } }
+        if (prox && prox.slug !== etapa.slug) switchHunt(prox.slug, 1);
+        return true;
+    }
+    function trainerRouteTick() {
+        if (!trainerRouteOn()) return;
+        if (Date.now() - trainerReadAt >= TRAINER_READ_MS) trainerRead('relogio').then(() => trainerRouteCheck());
+        else trainerRouteCheck();
+    }
+    // Salvar / troca de rota: lê de novo na hora.
+    function trainerRouteKick(motivo) {
+        if (!trainerRouteOn()) return;
+        trainerReadAt = 0;
+        trainerRead(motivo || 'salvar').then(() => trainerRouteCheck());
+    }
+    function trainerOnKill(message) {
+        if (!trainerRouteOn()) return;
+        if (!trainerKillLogged) { trainerKillLogged = true; logEvent('treinador-abate', { level: message.level ?? null, leveledUp: message.leveledUp ?? null, treinador: trainerLevelNow() || null, lider: teamLeader()?.level ?? null }); }
+        if (message.leveledUp && Date.now() - trainerReadAt >= TRAINER_READ_GAP_MS) {
+            trainerReadAt = Date.now();
+            setTimeout(() => { trainerRead('subiu de nível').then(() => trainerRouteCheck()); }, 1500);
+        }
     }
 
     function handlePokeXp(message) {
@@ -13772,7 +13885,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         if (message.type === 'auto-boss') { bossOnFrame(message); return; }   // v3.43.0: Auto Boss do jogo (estado/encerramento)
         if (message.type === 'gym-global') { gymOnGlobal(message); return; }   // v3.45.0: anúncio global do ginásio (só log)
         if (message.type === 'field-teleport-city') { healOnTeleport(); return; }   // o sintético da viagem já saiu acima
-        if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); movesOnKill(message); htOnKill(message); luckOnKill(message); return; }
+        if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); trainerOnKill(message); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); movesOnKill(message); htOnKill(message); luckOnKill(message); return; }
         if (message.type === 'inventory' && Array.isArray(message.items)) { clanOnInventory(message.items); supplyOnInventory(message.items); bossOnInventory(message.items); sellOnInventory(message.items); htOnInventory(message.items); return; }
         if (message.type === 'balls' && message.counts && typeof message.counts === 'object') { handleBalls(message); return; }
         if (message.type === 'autohelper') { handleAutoHelper(message); return; }   // v3.97.0: estado do Auto-Catch (troca de bola)
@@ -14870,8 +14983,9 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                             <div class="dn-actions"><button type="button" class="dn-btn dn-btn--primary dn-btn--sm" id="pg-dn-route-name-ok">OK</button><button type="button" class="dn-btn dn-btn--sm" id="pg-dn-route-name-cancel">Cancelar</button></div>
                         </div>
                         <textarea id="pg-dn-route" class="dn-textarea" rows="3" placeholder="pidgey 10&#10;larvitar 15" spellcheck="false"></textarea>
+                        <label class="dn-field"><span>Nível que conta na rota</span><select id="pg-dn-route-by" class="dn-select" title="De quem é o nível de cada etapa. Treinador: a conta troca de hunt conforme o nível do TREINADOR sobe, sem trocar o líder (para Pokémon forte com treinador de nível baixo)."><option value="lider">Do Pokémon líder</option><option value="treinador">Do treinador (não troca o líder)</option></select></label>
                         <label class="dn-field"><span>Troca de líder na rota</span><select id="pg-dn-route-swap" class="dn-select"><option value="fim">No fim da rota (o líder faz todas as etapas)</option><option value="etapa">A cada etapa (todo o time no nível antes da próxima hunt)</option></select></label>
-                        <p class="dn-help">Uma etapa por linha: <b>hunt nível</b> (a hunt é o nome que aparece em "Hunt"). "No fim da rota": o líder sobe etapa por etapa; ao terminar a última, o próximo do time vira líder e começa na etapa do nível dele. "A cada etapa": quando todo o time chega ao nível, troca para a próxima hunt. Uma rota por Pokémon: crie com <b>＋ Nova</b> e troque no menu acima.</p>
+                        <p class="dn-help">Uma etapa por linha: <b>hunt nível</b> (a hunt é o nome que aparece em "Hunt"). "No fim da rota": o líder sobe etapa por etapa; ao terminar a última, o próximo do time vira líder e começa na etapa do nível dele. "A cada etapa": quando todo o time chega ao nível, troca para a próxima hunt. Uma rota por Pokémon: crie com <b>＋ Nova</b> e troque no menu acima. <b>Nível do treinador</b>: cada etapa vale até o TREINADOR chegar ao nível (ex.: Pokémon lv 1000 com treinador lv 1); o líder não é trocado e a "Troca de líder na rota" não se aplica.</p>
                         <div class="dn-actions">
                             <button type="button" class="dn-btn dn-btn--sm" id="pg-dn-route-import" title="Cole o texto da aba Rota otimizada do PIW Tools e o script monta as etapas.">Importar do PIW Tools</button>
                             <button type="button" class="dn-btn dn-btn--sm" id="pg-dn-route-piwlink" title="Copia o link do gerador de rota do PIW Tools já com o líder e o nível atuais.">Copiar link do PIW Tools</button>
@@ -15398,6 +15512,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 levelAlertAt: Math.max(0, parseInt(lv.disabled ? lv.dataset.own : lv.value, 10) || 0),
                 levelSwap: $('#pg-dn-level-swap').checked,
                 routeSwapMode: $('#pg-dn-route-swap').value === 'etapa' ? 'etapa' : 'fim',   // v3.89.0
+                routeBy: $('#pg-dn-route-by').value === 'treinador' ? 'treinador' : 'lider',   // v3.98.0
                 route,
                 routeEnabled: $('#pg-dn-route-on').checked && route.length > 0,
                 catchRouteEnabled: $('#pg-dn-catch').checked,
@@ -15896,7 +16011,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         function renderLevelField() {
             const lv = $('#pg-dn-level');
             const { route } = readRoute();
-            const on = $('#pg-dn-route-on').checked && route.length > 0;
+            const on = $('#pg-dn-route-on').checked && route.length > 0 && $('#pg-dn-route-by').value !== 'treinador';   // v3.98.0: pelo treinador o campo de nível do líder segue livre
             const st = Math.min(Number(cfg.routeStage) || 0, route.length - 1);
             if (on) {
                 if (!lv.disabled) lv.dataset.own = lv.value;
@@ -15921,6 +16036,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const cur = saved ? (Number(cfg.routeStage) || 0) : 0; // rota editada recomeça da 1ª etapa ao salvar
             const list = $('#pg-dn-route-list');
             let vi = 0;
+            const porTreinador = $('#pg-dn-route-by').value === 'treinador';
+            $('#pg-dn-route-swap').disabled = porTreinador;
             list.innerHTML = lines.map(l => {
                 const m = l.match(/^(\S+)\s+(\d+)$/);
                 if (!m) return `<li class="bad"><span class="m">✖</span><span>${escHtml(l)}</span><span class="hint">use "hunt nível"</span></li>`;
@@ -15928,13 +16045,14 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 const cls = i < cur ? 'done' : i === cur ? 'cur' : '';
                 const mark = i < cur ? '✔' : i === cur ? '▶' : '';
                 const hint = i === cur ? `<span class="hint">atual${huntSlug ? ` · hunt: ${escHtml(huntSlug)}` : ''}</span>` : '';
-                return `<li class="${cls}"><span class="m">${mark}</span><span>${escHtml(m[1])} → nível ${m[2]}</span>${hint}</li>`;
+                return `<li class="${cls}"><span class="m">${mark}</span><span>${escHtml(m[1])} → nível ${m[2]}${porTreinador ? ' do treinador' : ''}</span>${hint}</li>`;
             }).join('');
             const on = $('#pg-dn-route-on').checked;
             let st;
             if (!valid.length) st = on ? '<span class="dn-err-t">Sem etapas: a rota fica desligada.</span>' : '<span class="k">Sem rota.</span>';
             else if (cur >= valid.length) st = `<span class="k">Rota ·</span> concluída (${valid.length} etapas). Reiniciar para começar de novo.`;
             else st = `<span class="k">Rota${on ? '' : ' (desligada)'} ·</span> etapa ${cur + 1} de ${valid.length}${!saved ? ' <span class="k">(recomeça ao salvar)</span>' : ''}`;
+            if (porTreinador && valid.length) st += ` <span class="k">· treinador ${trainerLevelNow() ? `lv ${trainerLevelNow()}` : 'ainda não lido'}</span>`;
             const passo = routeStep();
             const go = passo && normalize(huntSlug || '') !== passo.slug
                 ? ` <button type="button" class="dn-btn dn-btn--ghost dn-btn--sm" id="pg-dn-route-go" title="Manda a conta para a hunt da etapa atual (leave-hunt + enter-hunt).">→ ir para ${escHtml(passo.slug)}</button>`
@@ -16921,6 +17039,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-route').value = routeList().map(r => `${r.slug} ${r.level}`).join('\n');
             $('#pg-dn-route-on').checked = Boolean(cfg.routeEnabled);
             $('#pg-dn-route-swap').value = cfg.routeSwapMode === 'etapa' ? 'etapa' : 'fim';
+            $('#pg-dn-route-by').value = cfg.routeBy === 'treinador' ? 'treinador' : 'lider';
             renderRouteSelect();
             $('#pg-dn-route-name-box').hidden = true;
             renderTeam();
@@ -17095,7 +17214,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
         // ---- Salvar (global; mantém os efeitos colaterais de antes) ----
         $('#pg-dn-save').onclick = () => {
             const { draft, linhasRuins, farmRuins } = readForm();
-            const alvoAntes = levelTarget(), swapAntes = swapEnabled(), modoAntes = routeSwapAtEnd();
+            const alvoAntes = levelTarget(), swapAntes = swapEnabled(), modoAntes = routeSwapAtEnd() + '|' + cfg.routeBy;
             const rotaAntes = JSON.stringify(routeList());
             const recargaAntes = JSON.stringify([cfg.reloadEnabled, cfg.reloadEveryMin, cfg.reloadEveryMaxMin]);
             const dailyAntes = JSON.stringify([cfg.dailyEnabled, cfg.dailyClaim, cfg.dailyReturnSlug, cfg.dailyAuto, cfg.dailyAreas]);
@@ -17139,8 +17258,9 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             if (JSON.stringify(routeList()) !== rotaAntes) cfg.routeStage = 0; // rota editada: recomeça
             if (routeList().length && !cfg.routeName) cfg.routeName = uniqueRouteName('Rota 1'); // primeira rota ganha nome sozinha (saveCfg espelha)
             // Alvo ou troca mudaram: reavalia o time inteiro (antes, ligar a troca depois do aviso não fazia nada).
-            if (levelTarget() !== alvoAntes || swapEnabled() !== swapAntes || routeSwapAtEnd() !== modoAntes) { levelAlerted.clear(); swapPending = null; }
+            if (levelTarget() !== alvoAntes || swapEnabled() !== swapAntes || routeSwapAtEnd() + '|' + cfg.routeBy !== modoAntes) { levelAlerted.clear(); swapPending = null; }
             lastPokesReqAt = 0; requestPokes(0);
+            trainerRouteKick('salvar');   // v3.98.0
             for (const k of Object.keys(ballAlerted)) delete ballAlerted[k]; // limite mudou: rearma
             for (const k of Object.keys(autoBuyAttempted)) delete autoBuyAttempted[k];
             bswNextAt = 0; bswLast = null; bswNote = null; bswGetAt = 0; autoHelperAt = 0;   // v3.97.0: troca de bola mudou: relê o Auto-Catch e decide de novo
@@ -17492,6 +17612,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     setInterval(requestSupplies, SUPPLY_POLL_MS);
     setInterval(sellBagTick, SELL_BAG_TICK_MS);   // v3.55.0: mochila da venda (relê a cada 5 min com a venda ligada)
     setInterval(() => requestPokes(0), POKES_POLL_MS);
+    setInterval(trainerRouteTick, 60 * 1000);   // v3.98.0: rota pelo nível do treinador
+    setTimeout(trainerRouteTick, 8000);
     setInterval(reloadTick, RELOAD_CHECK_MS);
     setInterval(dailyTick, DAILY_CHECK_MS);
     setInterval(giftTick, GIFT_TICK_MS);

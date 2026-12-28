@@ -33,7 +33,7 @@ function loadLevelModule(cfg) {
     };
     const factory = new Function(...Object.keys(ctx), mod + `
         return {
-            updateTeam, handlePokeXp, noteLeaderLevel, levelTarget, routeStatus,
+            updateTeam, handlePokeXp, noteLeaderLevel, levelTarget, routeStatus, swapEnabled, trainerSetLevel, trainerRouteCheck, trainerLevelNow,
             routeNames, uniqueRouteName, activateRoute, createRoute, renameRoute, deleteRoute,
             fieldArrived() { lastFieldAt = Date.now(); },
             get team() { return team; },

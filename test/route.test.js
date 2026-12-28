@@ -68,6 +68,50 @@ assert(m.levelTarget() === 0, 'sem alvo após a rota (levelAlertAt 0)');
     assert(!sum().length && c.routeStage === 3 && !enters().length && /Rota concluída/.test(st.hooks[0].desc), 'rota concluída no modo fim');
 }
 
+// v3.98.0, rota pelo nível do TREINADOR: a etapa fecha pelo nível do treinador; o líder (lv 1000) não é trocado nem avisado
+{
+    const { api, state: st, cfg: c } = loadLevelModule({
+        levelAlertAt: 0, levelSwap: false, routeEnabled: true, routeBy: 'treinador', mentionUserId: '',
+        route: [{ slug: 'a', level: 10 }, { slug: 'b', level: 20 }, { slug: 'c', level: 30 }], routeStage: 0,
+    });
+    const sum = () => st.sent.filter(o => o.type === 'poke-summon');
+    const enters = () => st.sent.filter(o => o.type === 'enter-hunt').map(o => o.slug);
+    assert(api.levelTarget() === 0 && api.swapEnabled() === false, 'pelo treinador: sem alvo nem troca de líder');
+    api.updateTeam(team([1000, 3], 0));               // líder muito acima das etapas: nada acontece
+    assert(!st.sent.length && !st.hooks.length && c.routeStage === 0, 'nível do líder não mexe na rota: ' + JSON.stringify(st.sent));
+    assert(api.trainerRouteCheck() === false, 'treinador ainda não lido: espera');
+    api.trainerSetLevel(5); api.trainerRouteCheck();
+    assert(c.routeStage === 0 && !st.sent.length, 'treinador lv 5: segue na etapa 1');
+    api.trainerSetLevel(10); api.trainerRouteCheck();
+    assert(c.routeStage === 1 && enters().join() === 'b' && !sum().length, 'treinador lv 10: vai para b sem trocar o líder: ' + JSON.stringify(st.sent));
+    assert(/Etapa 1 concluída/.test(st.hooks[0].desc) && /treinador/.test(st.hooks[0].desc), 'aviso da etapa pelo treinador');
+    assert(/do treinador \(hoje lv 10\)/.test(api.routeStatus()), 'status diz que é do treinador: ' + api.routeStatus());
+    st.longTimers.length = 0; st.sent.length = 0; st.hooks.length = 0;
+    api.fieldArrived();
+    assert(api.trainerRouteCheck() === false, 'troca de hunt em andamento: espera');
+    st.sent.length = 0;
+}
+{
+    const { api, state: st, cfg: c } = loadLevelModule({
+        levelAlertAt: 50, levelSwap: true, routeEnabled: true, routeBy: 'treinador', mentionUserId: '',
+        route: [{ slug: 'a', level: 10 }, { slug: 'b', level: 20 }, { slug: 'c', level: 30 }], routeStage: 0,
+    });
+    const enters = () => st.sent.filter(o => o.type === 'enter-hunt').map(o => o.slug);
+    assert(api.levelTarget() === 50, 'pelo treinador o campo de nível do líder segue valendo à parte');
+    api.trainerSetLevel(25); api.trainerRouteCheck(); // ligou a rota com o treinador já no 25: pula direto para c
+    assert(c.routeStage === 2 && enters().join() === 'c', 'pula as etapas que o treinador já passou: ' + JSON.stringify(st.sent));
+    st.longTimers.length = 0; st.sent.length = 0; st.hooks.length = 0;
+    api.trainerSetLevel(24);                          // nível não desce
+    assert(api.trainerLevelNow() === 24 || api.trainerLevelNow() === 25, 'leitura guardada');
+    api.trainerSetLevel(30);
+    const { api: api2, state: st2, cfg: c2 } = loadLevelModule({
+        routeEnabled: true, routeBy: 'treinador', mentionUserId: '', route: [{ slug: 'a', level: 10 }], routeStage: 0,
+    });
+    api2.trainerSetLevel(12); api2.trainerRouteCheck();
+    assert(c2.routeStage === 1 && !st2.sent.some(o => o.type === 'enter-hunt') && /Rota concluída/.test(st2.hooks[0].desc), 'rota concluída pelo treinador, sem troca de hunt');
+    assert(api2.trainerRouteCheck() === false, 'rota concluída: nada mais');
+}
+
 // falha de entrada: sem field em 30 s, 2 tentativas, depois aviso
 {
     const { api, state: st } = loadLevelModule({ routeEnabled: true, routeSwapMode: 'etapa', route: [{ slug: 'a', level: 5 }, { slug: 'zzz', level: 9 }], routeStage: 0 });

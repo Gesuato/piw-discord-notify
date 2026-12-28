@@ -341,6 +341,15 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   do nível dele, `routeStageFor`); só no fim da última o próximo do time abaixo do nível final vira líder (`poke-summon`) e a rota
   recomeça da etapa do nível DELE; ninguém abaixo = rota concluída. `'etapa'` = comportamento antigo (troca o líder dentro da etapa
   até todo o time chegar ao nível, depois a próxima hunt). Caso "modo 'fim'" do `test/route.test.js`.
+  v3.98.0 (pedido do usuário em 28/12/2026: "Pokémon lv 1000 e treinador lv 1; seguir a rota de acordo com o nível do treinador"):
+  `cfg.routeBy` (select "Nível que conta na rota" da aba Treino; `'lider'` padrão | `'treinador'`). Pelo treinador o nível de cada etapa
+  é o do TREINADOR: `trainerRouteCheck` avança para a 1ª etapa acima do nível dele (`routeStageFor`, pula as já passadas) e troca de hunt;
+  NÃO troca o líder (`leaderRouteStep()` nulo → `levelTarget()` volta a ser `levelAlertAt`, `swapEnabled()` só com `levelSwap`). Nível por
+  REST `GET /api/characters/me` → `character.level` (`trainerRead`: a cada 2 min com a rota ligada, 1,5 s depois de abate com `leveledUp`,
+  no Salvar; `trainerLevelNow` = maior entre a leitura e o `__poke.api` da tela). O `level` do `field-kill` NÃO decide (não confirmado se
+  é do treinador ou do líder; log `treinador-abate` 1x para conferir). Espera hold/boss/invasão/viagem/cura/troca/Daily
+  (`rota-treinador-espera`). Formato do GET ainda NÃO visto no log — `treinador-campos`; logs `treinador-nivel`, `treinador-erro`,
+  `rota { modo:'treinador' }`. Casos "pelo nível do TREINADOR" do `test/route.test.js`.
 - Rotas salvas (v3.9.0): `cfg.routes[nome] = { route, stage }` e `cfg.routeName`; `cfg.route`/`cfg.routeStage` seguem
   sendo a rota ATIVA (padrão de `sellItems`/`sellProfiles`). `saveCfg()` espelha a ativa em `routes[routeName]`;
   `migrateCfg()` (loadCfg e Importar config) transforma config antiga em "Rota 1". Trocar/criar/renomear/excluir
