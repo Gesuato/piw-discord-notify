@@ -18,17 +18,25 @@ function loadCodexModule(cfg, init) {
     if (a < 0 || b < 0) throw new Error('marcadores do módulo do Codex não encontrados');
     const mod = src.slice(a, b);
     const state = { calls: [], logs: [], hooks: [], burns: [], pokesReq: 0 };
-    const server = { pages: JSON.parse(JSON.stringify(init.pages || [])), lists: JSON.parse(JSON.stringify(init.lists || {})), points: init.points || 0 };
+    const server = { items: JSON.parse(JSON.stringify(init.items || [])), pages: JSON.parse(JSON.stringify(init.pages || [])), lists: JSON.parse(JSON.stringify(init.lists || {})), points: init.points || 0 };
     const gameApi = async (url, opts) => {
         state.calls.push([opts?.method || 'GET', url]);
         if (init.fail && init.fail(url, opts)) throw new Error(init.fail(url, opts));
-        if (url === '/api/game/codex') return { protocol: 7, points: server.points, milestone: null, pokes: JSON.parse(JSON.stringify(server.pages)), items: [] };
+        if (url === '/api/game/codex') return { protocol: 7, points: server.points, milestone: null, pokes: JSON.parse(JSON.stringify(server.pages)), items: JSON.parse(JSON.stringify(server.items)) };
         const m = url.match(/\/api\/game\/codex\/pokemon\?species=(\d+)/);
         if (m) return { pokemon: server.lists[m[1]] || [] };
         if (url === '/api/game/codex/burn') {
             const body = JSON.parse(opts.body);
             state.burns.push(body);
             if (init.burn) { const r = init.burn(body, server); if (r) return r; }
+            if (body.kind === 'item') {
+                const it = server.items.find(p => String(p.id) === String(body.ref));
+                const b4 = lvl(it);
+                const n = Math.min(body.qty, it.owned);
+                it.burned += n; it.owned -= n;
+                server.points += lvl(it) - b4;
+                return { kind: 'item', refId: body.ref, refName: it.name, burnedNow: n, levelBefore: b4, levelAfter: lvl(it) };
+            }
             const page = server.pages.find(p => String(p.id) === String(body.ref));
             const before = lvl(page);
             page.burned += body.pokeIds.length; page.eligible -= body.pokeIds.length;
@@ -49,11 +57,15 @@ function loadCodexModule(cfg, init) {
         fmtNum: (n) => Number(n).toLocaleString('pt-BR'),
         requestPokes: () => { state.pokesReq++; },
         breedKeepsPoke: (p) => Boolean(init.breedKeeps && init.breedKeeps(p)),
+        sellDecision: (id) => (init.sells && init.sells[id]) || { sells: false, keep: 0 },
+        sellFixedNever: (id) => Number(id) === 44417,
+        familyListEntry: (id) => Boolean(init.familyIds && init.familyIds.includes(Number(id))),
+        sendGame: (m) => { state.sent = (state.sent || []).concat([m]); return true; },
         setTimeout: (fn) => { fn(); return 1; },
         Date,
     };
     const factory = new Function(...Object.keys(ctx), mod + `
-        return { codexRead, codexCityWork, codexWanted, codexReason, codexPages, codexStatus, codexRows, codexSpecies, codexGoal, codexMaxQ,
+        return { codexItemPlan, codexItemPages, codexItemRows, codexItemsWanted, codexRead, codexCityWork, codexWanted, codexReason, codexPages, codexStatus, codexRows, codexSpecies, codexGoal, codexMaxQ,
             get state() { return codexState; } };`);
     const api = factory(...Object.values(ctx));
     return { api, state, server };
@@ -131,6 +143,50 @@ const mon = (id, q, extra) => Object.assign({ id, level: 1, quality: q, ivTotal:
         const { api: api2 } = loadCodexModule(cfg, { pages, lists: { 5: [mon('a', 1)] }, burn: () => { throw new Error('A queima só funciona na cidade.'); } });
         const r2 = await api2.codexCityWork();
         assert(!r2.ok && /cidade/.test(r2.motivo) && r2.queimados === 0, 'falha com motivo: ' + JSON.stringify(r2));
+    }
+
+    // 6. Itens (v3.100.0): lista vazia = só o que a venda venderia; lista = só os nomes; travas; reserva; até a meta.
+    {
+        const items = [
+            { id: 10, name: 'Fur', burned: 90, targets: [100, 500, 2000], owned: 300, locked: false, protected: false, value: 50 },
+            { id: 11, name: 'Bag of Pollen', burned: 0, targets: [100, 500, 2000], owned: 40, locked: false, protected: false, value: 80 },
+            { id: 12, name: 'Mind Orb', burned: 0, targets: [10, 50, 200], owned: 5, locked: false, protected: false, value: 25000 },
+            { id: 44417, name: 'Strange Pheromone', burned: 0, targets: [1, 5, 20], owned: 3, locked: false, protected: false, value: 1000000 },
+            { id: 13, name: 'Seed', burned: 0, targets: [100, 500, 2000], owned: 70, locked: true, protected: false, value: 10 },
+            { id: 14, name: 'Leaf', burned: 0, targets: [100, 500, 2000], owned: 70, locked: false, protected: true, value: 10 },
+            { id: 15, name: 'Water Gem', burned: 0, targets: [100, 500, 2000], owned: 70, locked: false, protected: false, value: 10 },
+        ];
+        const sells = { 10: { sells: true, keep: 0 }, 11: { sells: true, keep: 30 }, 13: { sells: true, keep: 0 }, 14: { sells: true, keep: 0 }, 15: { sells: true, keep: 0 }, 44417: { sells: false, keep: 0 } };
+        const cfg = { codexEnabled: false, codexItemsEnabled: true, codexItems: '', codexLevel: 1, codexMaxQuality: 1.3 };
+        const pages = [{ id: 111, name: 'Rhyhorn', burned: 0, targets: [100, 500, 2000], eligible: 5, protected: false }];
+        const { api, state } = loadCodexModule(cfg, { items, sells, pages, lists: { 111: [mon('r1', 1.0)] }, familyIds: [15] });
+        assert(api.codexWanted(), 'só itens ligado e nunca lido: pede a leitura na viagem');
+        await api.codexRead('teste');
+        const plano = Object.fromEntries(api.state.items.map(it => [it.name, api.codexItemPlan(it, cfg)]));
+        assert(plano.Fur.qty === 10, 'Fur: só o que falta para o Bronze: ' + JSON.stringify(plano.Fur));
+        assert(plano['Bag of Pollen'].qty === 10, 'respeita o manter da venda (40 - 30): ' + JSON.stringify(plano['Bag of Pollen']));
+        assert(plano['Mind Orb'].qty === 0 && /venda/.test(plano['Mind Orb'].why), 'lista vazia: item que a venda não vende fica');
+        assert(plano['Strange Pheromone'].qty === 0 && plano.Seed.qty === 0 && plano.Leaf.qty === 0 && /família/.test(plano['Water Gem'].why), 'travas: fixa, cadeado, protegido, família');
+        assert(api.codexWanted(), 'item para queimar = carona');
+        const r = await api.codexCityWork();
+        assert(r.ok && r.queimados === 20, 'queimou Fur 10 + Pollen 10: ' + JSON.stringify(r));
+        assert(state.burns.every(b => b.kind === 'item' && b.qty === 10 && b.protocol === 7 && b.requestId) && state.burns.length === 2, 'payload de item: ' + JSON.stringify(state.burns));
+        assert(state.burns.find(b => b.ref === 10).seenBurned === 90, 'seenBurned do item');
+        assert(!state.calls.some(c => /species=/.test(c[1])), 'Pokémon desligado: nenhuma espécie lida');
+        assert(state.hooks.length === 1 && /Fur/.test(state.hooks[0].content) && /drop de Fur/.test(state.hooks[0].desc), 'avisou a página do item: ' + JSON.stringify(state.hooks));
+        assert((state.sent || []).some(m => m.type === 'inv-get') && state.pokesReq === 0, 'releu a mochila, não o box');
+        assert(!api.codexItemsWanted(), 'depois da passada não pede carona de novo');
+        // lista explícita: só o nome pedido, mesmo sem a venda vender
+        const cfg2 = { codexEnabled: false, codexItemsEnabled: true, codexItems: 'mind orb, strange pheromone', codexLevel: 3 };
+        const b = loadCodexModule(cfg2, { items, sells });
+        await b.api.codexRead('teste');
+        assert(b.api.codexItemPages(cfg2).map(x => x.it.name).join() === 'Mind Orb', 'lista: só Mind Orb (feromônio nunca): ' + b.api.codexItemPages(cfg2).map(x => x.it.name).join());
+        const r2 = await b.api.codexCityWork();
+        assert(r2.queimados === 5 && b.state.burns[0].ref === 12 && b.state.burns[0].qty === 5, 'queimou os 5 Mind Orb');
+        // itens desligado: nada
+        const c = loadCodexModule({ codexEnabled: true, codexItemsEnabled: false, codexLevel: 1 }, { items, sells, pages: [] });
+        await c.api.codexCityWork();
+        assert(!c.state.burns.length, 'itens desligado: nenhum item queimado');
     }
 
     // 5. Desligado: nada.

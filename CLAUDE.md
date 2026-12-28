@@ -322,6 +322,16 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   Candy/medalha, capturado há < 2 min, quality ≥ `codexMaxQuality` ou ≥ piso da venda (`pokeSellKeepQ`), breeding/Raid/clã; piores primeiro, até a
   meta, no máx. 15 espécies por viagem. Página subiu ou marco novo = aviso em Alertas. Logs `codex`, `codex-queima { foraDasRegras }`, `codex-erro`.
   Teste: `node test/codex.test.js` (loader próprio no teste: `init.pages`, `init.lists`, `init.burn`).
+  v3.100.0 (pedido do usuário em 28/12/2026: "só temos sacrifício do Pokémon e não de itens também"): **queima de ITENS**,
+  `cfg.codexItemsEnabled` ("Queimar itens também", independe do `codexEnabled`: `codexOn` = Pokémon OU itens, `codexPokesOn`/`codexItemsOn`)
+  + `cfg.codexItems` (nomes por vírgula; VAZIO = só o que a venda automática venderia, `sellDecision().sells`; com lista = só eles, mesmo
+  que a venda não venda). `codexState.items` do mesmo GET (chave `items` vista no log em 28/12/2026; campos de cada item só do bundle:
+  `owned`, `locked`, `protected`, `burned`, `targets`, `value` — log `codex-item-campos`). `codexItemPlan(it, d)` → `{ qty, why }`:
+  min(falta para a meta `codexLevel`, `owned` − "manter" da venda); nunca `sellFixedNever`, 🔒, protegido, lista da família nem os
+  `*KeepsItem` (`codexItemHold`). POST burn `{ kind:'item', ref, qty, requestId, seenBurned, protocol }` (um por item por viagem, até 30
+  itens; resposta ainda NÃO vista — `codex-queima-item-campos`), depois `inv-get`. A tarefa `codex` passa a ir antes da venda de ITENS
+  também (`tripTasksFor`); carona quando `owned` cresceu desde a última passada (`codexItemSeen`). Página de item = +1/2/3% de drop
+  daquele item + 1 ponto por nível. Log `codex-queima-item`. Caso 6 do teste (`init.items`, `init.sells`, `init.familyIds`).
 - Time e líder (v3.2.0): `pokes.list[]` traz `team`, `slot` (0-based), `leader`, `level`, `id` (cuid string).
   Líder = `leader: true` ou o 1º por slot. `poke-xp { id, speciesId, xpGained, xp, level, leveledUp }` chega a
   cada abate (CONFIRMADO 24/09/2026; `id`/`level` são do líder); `field-kill` também traz `level` e `leveledUp`.

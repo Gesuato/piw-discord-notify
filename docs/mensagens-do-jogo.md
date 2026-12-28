@@ -595,7 +595,7 @@ LOCAL da tela, emitido ao reproduzir a corrida).
 - `shiny-global`: alerta global do servidor. ~~`gym-global`~~ ver a seção "Ginásio" (feature na v3.45.0, ROADMAP #35).
 - `fishing-levelup`, `profession-*`: profissões.
 
-## Codex (bundle de 05/12/2026; usado na v3.72.0, formatos ainda não vistos no log)
+## Codex (bundle de 05/12/2026; usado na v3.72.0; GET visto no log em 28/12/2026: chaves `protocol, points, maxPoints, milestone, next, pokes, items`; queima de itens na v3.100.0, resposta ainda não vista)
 
 Janela `cdx-window` (botão do dock ao lado do Álbum), constantes no módulo compartilhado `535952` (`CODEX_BURN_MAX_POKES` 200,
 `CODEX_CONFIRM_POKES` 20, `CODEX_POKE_BONUS`, `CODEX_MILESTONES`, `codexLevelOf(burned, targets)`). Tudo por REST:
