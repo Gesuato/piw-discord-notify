@@ -73,7 +73,7 @@ function load(init = {}) {
         'let team = S.team; let huntSlug = S.hunt; let huntSwitch = null; let tripRunning = false;' +
         'const switchHunt = (slug, t, origem) => { const alvo = htRedirect(slug, origem); if (alvo) { if (huntSlug === alvo && !huntSwitch) return true; slug = alvo; } S.switches.push([slug, origem]); huntSlug = slug; return true; };' +
         body +
-        'return { htStart, htTick, htStop, htActive, htTarget, htOnKill, htOnPokeXp, htOnField, htOnInventory, htOnCatch, htExport, htRedirect, htStatus, htLoad, switchHunt,' +
+        'return { routeAutoBuild, routeAutoPlan, htStart, htTick, htStop, htActive, htTarget, htOnKill, htOnPokeXp, htOnField, htOnInventory, htOnCatch, htExport, htRedirect, htStatus, htLoad, switchHunt,' +
         ' setHunt: (s) => { huntSlug = s; }, getHunt: () => huntSlug, setTrip: (v) => { tripRunning = v; }, last: htLast, TICK: HT_TICK_MS };');
     const api = factory.call({}, ...Object.values(ctx), state);
     return { api, state, clock, store };
@@ -211,6 +211,25 @@ function play(api, clock, minutes, kpm, xpk, dmgPorMin = 0) {
         a2.clock.now = a1.clock.now;
         play(a2.api, a2.clock, 13, 10, 140000);
         assert(a2.api.htTarget() === 'fletchinder', 'completou os 20 min somando antes e depois da recarga (1º minuto de novo não conta)');
+    }
+    {
+        // v3.99.0: rota criada sozinha até o nível alvo
+        const a = load({ team: [{ name: 'Tyranitar', level: 1000, leader: true, speciesId: 248 }], trainerLevel: 1 });
+        const r = await a.api.routeAutoBuild(1150, ['orre'], 'treinador');
+        assert(r.route.length >= 2 && r.route[r.route.length - 1].level === 1150, 'pelo treinador lv 1: rota até o alvo: ' + JSON.stringify(r.route));
+        assert(r.route.every((e, i) => i === 0 || e.level > r.route[i - 1].level), 'níveis das etapas crescem');
+        assert(!r.route.some(e => e.slug === 'orre_alta' || e.slug === 'orre_d'), 'hunt acima do alvo não entra');
+        assert(r.route[r.route.length - 1].slug === 'orre_b', 'depois que a de maior XP abre, fica nela (orre_c rende menos): ' + JSON.stringify(r.route));
+        assert(a.state.logs.some(l => l[0] === 'rota-auto' && l[1].pelo === 'treinador' && l[1].de === 1), 'log rota-auto');
+        const b = await a.api.routeAutoBuild(1450, ['orre'], 'lider');
+        assert(b.from === 1000 && b.route[b.route.length - 1].slug === 'orre_alta' && b.route[b.route.length - 1].level === 1450, 'pelo líder lv 1000 até 1450 termina na de maior XP: ' + JSON.stringify(b.route));
+        const c = await a.api.routeAutoBuild(900, ['orre'], 'lider');
+        assert(!c.route.length && /maior que o nível atual/.test(c.motivo), 'alvo abaixo do nível atual: recusa');
+        const d = await a.api.routeAutoBuild(1500, [], 'lider');
+        assert(!d.route.length && /região/.test(d.motivo), 'sem região: recusa');
+        const e = load({ team: [], trainerLevel: 0 });
+        const e1 = await e.api.routeAutoBuild(100, ['kanto'], 'treinador');
+        assert(!e1.route.length && /treinador/.test(e1.motivo), 'treinador não lido: recusa');
     }
     {
         // v3.86.1: teto pelo nível do treinador (padrão) ou do time

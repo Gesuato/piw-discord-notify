@@ -350,6 +350,13 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   é do treinador ou do líder; log `treinador-abate` 1x para conferir). Espera hold/boss/invasão/viagem/cura/troca/Daily
   (`rota-treinador-espera`). Formato do GET ainda NÃO visto no log — `treinador-campos`; logs `treinador-nivel`, `treinador-erro`,
   `rota { modo:'treinador' }`. Casos "pelo nível do TREINADOR" do `test/route.test.js`.
+  v3.99.0 (pedido do usuário em 28/12/2026: "coloco target lvl 150 para o treinador e a rota se cria sozinha"): linha "Criar sozinho até
+  o nível N" + regiões (`.pg-dn-route-auto-area`, padrão kanto + outland) + botão "⚙ Criar rota" (`#pg-dn-route-auto`, imediato, fora do
+  Salvar, como o Importar rota; NÃO liga "Seguir a rota"). `routeAutoBuild(alvo, regiões, cfg.routeBy)` (no módulo do Teste de hunts, usa
+  `htCatalog`/`htScore`) → `routeAutoPlan`: do nível atual (treinador ou líder, conforme `routeBy`) até o alvo, em cada nível em que uma
+  hunt abre (nível da hunt ≤ nível que conta) fica a de maior nota `htScore` entre as abertas; etapa vale até a melhor mudar. É
+  ESTIMATIVA (a `htScore` já errou: Minun em 8º) — não mede; o painel diz isso. Cria/refaz a rota "Auto treinador|líder até N"
+  (`createRoute`). Log `rota-auto { pelo, de, ate, regioes, etapas, detalhe }`. Caso v3.99.0 do `test/hunttest.test.js`.
 - Rotas salvas (v3.9.0): `cfg.routes[nome] = { route, stage }` e `cfg.routeName`; `cfg.route`/`cfg.routeStage` seguem
   sendo a rota ATIVA (padrão de `sellItems`/`sellProfiles`). `saveCfg()` espelha a ativa em `routes[routeName]`;
   `migrateCfg()` (loadCfg e Importar config) transforma config antiga em "Rota 1". Trocar/criar/renomear/excluir

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.98.0
+// @version      3.99.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.98.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.99.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -9460,6 +9460,68 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
         return { list, semHunt, info: htInfo(list, bySlug), motivo: list.length ? null : `nenhuma hunt de ${area} até o nível ${lv}` };
     }
 
+    // ---- rota de treino criada sozinha (v3.99.0) ----
+    // Pedido do usuário em 28/12/2026: "coloco target lvl 150 para o treinador e a rota se cria sozinha". A cada nível em que
+    // uma hunt nova abre (nível da hunt <= nível que conta: do treinador ou do líder), escolhe a de maior nota `htScore` (XP base
+    // × √velocidade de matar do líder — ESTIMATIVA, ver docs/combate-e-xp.md) entre as abertas nas regiões marcadas; a etapa
+    // vale até o nível em que a melhor muda, e a última até o alvo. Não mede nada: quem quiser medir usa o Teste de hunts.
+    function routeAutoPlan(cat, leader, from, target, areas, by) {
+        from = Math.max(1, Math.floor(Number(from) || 1));
+        target = Math.floor(Number(target) || 0);
+        if (!(target > from)) return { route: [], motivo: `o alvo precisa ser maior que o nível atual (${from})` };
+        const hunts = cat.hunts.filter(h => h && h.slug && Number(h.level) > 0 && !htSpecial(normalize(h.slug)) && areas.includes(String(h.area || '')));
+        if (!hunts.length) return { route: [], motivo: `nenhuma hunt em ${areas.join(', ') || 'nenhuma região'}` };
+        const leaderC = leader ? (cat.creatures.find(c => Number(c.pokeId) === Number(leader.speciesId)) || cat.creatures.find(c => normalize(c.name) === normalize(leader.name) && !c.area) || null) : null;
+        const mobOf = (h) => cat.creatures.find(c => Number(c.looktype) === Number(h.looktype) && (c.area || '') === (h.area === 'kanto' || h.area === 'outland' ? '' : h.area))
+            || cat.creatures.find(c => Number(c.looktype) === Number(h.looktype)) || null;
+        const minLv = Math.min(...hunts.map(h => Number(h.level)));
+        const pts = [...new Set([from, ...hunts.map(h => Number(h.level)).filter(l => l > from && l < target)])].sort((a, b) => a - b);
+        const route = [], detalhe = [];
+        for (const p of pts) {
+            const teto = Math.max(p, minLv);   // abaixo da hunt mais fraca: começa por ela
+            const lvGolpes = by === 'treinador' ? (Number(leader && leader.level) || p) : p;
+            let best = null;
+            for (const h of hunts) {
+                if (Number(h.level) > teto) continue;
+                const mob = mobOf(h);
+                if (!mob) continue;
+                let nota, xp;
+                if (leaderC) { const s = htScore(h, mob, leaderC, lvGolpes); xp = s.xp; nota = s.score || s.xp * 1e-6; }
+                else { xp = (Number(mob.experience) || 0) * (h.area === 'johto' ? Number(mob.johtoXpMul) || 1 : h.area === 'orre' ? Number(mob.orreXpMul) || 1 : 1); nota = xp; }
+                if (!best || nota > best.nota) best = { slug: normalize(h.slug), nota, xp, nivel: Number(h.level), regiao: h.area };
+            }
+            if (!best) continue;
+            const last = route[route.length - 1];
+            if (last && last.slug === best.slug) continue;
+            if (last) last.level = p;
+            route.push({ slug: best.slug, level: target });
+            detalhe.push({ de: p, hunt: best.slug, nivelHunt: best.nivel, regiao: best.regiao, xpBase: Math.round(best.xp), nota: Math.round(best.nota) });
+        }
+        if (!route.length) return { route: [], motivo: 'não achei as espécies das hunts no catálogo' };
+        return { route, detalhe, from, target, semLider: !leaderC };
+    }
+    async function routeAutoBuild(target, regioes, by) {
+        by = by === 'treinador' ? 'treinador' : 'lider';
+        const areas = htAreas(regioes);
+        if (!areas.length) return { route: [], motivo: 'marque pelo menos uma região' };
+        const leader = teamLeader();
+        let from;
+        if (by === 'treinador') {
+            const ler = () => (typeof trainerLevelNow === 'function' ? trainerLevelNow() : 0) || htTrainerLevel();
+            from = ler();
+            if (!from && typeof trainerRead === 'function') { await trainerRead('rota automática'); from = ler(); }
+            if (!from) return { route: [], motivo: 'nível do treinador ainda não lido (tente de novo em instantes)' };
+        } else {
+            if (!leader) return { route: [], motivo: 'time ainda não lido (o jogo só manda a lista na cidade ou quando o líder sobe de nível)' };
+            from = Number(leader.level) || 1;
+        }
+        let cat;
+        try { cat = await htCatalog(); } catch (err) { return { route: [], motivo: `catálogo do jogo: ${err?.message || err}` }; }
+        const r = routeAutoPlan(cat, leader, from, target, areas, by);
+        logEvent('rota-auto', { pelo: by, de: from, ate: Number(target) || 0, regioes: areas, lider: htLeaderLabel(), etapas: r.route, detalhe: r.detalhe || null, motivo: r.motivo || null, semLider: r.semLider || undefined });
+        return Object.assign(r, { by, from });
+    }
+
     // v3.86.2 (pedido do usuário em 11/12/2026: "só precisa não tomar muito dano"): a melhor hunt é a de MENOS dano recebido entre
     // as que fazem pelo menos (100 − tol)% do maior XP/h (tol padrão 10). Dano também em "vidas do líder por minuto" (maxHp do frame
     // `pokes`): na hunt quem cobre o dano é a poção, então é o gasto de poção.
@@ -14986,6 +15048,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <label class="dn-field"><span>Nível que conta na rota</span><select id="pg-dn-route-by" class="dn-select" title="De quem é o nível de cada etapa. Treinador: a conta troca de hunt conforme o nível do TREINADOR sobe, sem trocar o líder (para Pokémon forte com treinador de nível baixo)."><option value="lider">Do Pokémon líder</option><option value="treinador">Do treinador (não troca o líder)</option></select></label>
                         <label class="dn-field"><span>Troca de líder na rota</span><select id="pg-dn-route-swap" class="dn-select"><option value="fim">No fim da rota (o líder faz todas as etapas)</option><option value="etapa">A cada etapa (todo o time no nível antes da próxima hunt)</option></select></label>
                         <p class="dn-help">Uma etapa por linha: <b>hunt nível</b> (a hunt é o nome que aparece em "Hunt"). "No fim da rota": o líder sobe etapa por etapa; ao terminar a última, o próximo do time vira líder e começa na etapa do nível dele. "A cada etapa": quando todo o time chega ao nível, troca para a próxima hunt. Uma rota por Pokémon: crie com <b>＋ Nova</b> e troque no menu acima. <b>Nível do treinador</b>: cada etapa vale até o TREINADOR chegar ao nível (ex.: Pokémon lv 1000 com treinador lv 1); o líder não é trocado e a "Troca de líder na rota" não se aplica.</p>
+                        <div class="dn-inline" id="pg-dn-route-auto-box">Criar sozinho até o nível <input id="pg-dn-route-auto-lv" class="dn-input dn-input--sm" type="number" min="2" max="5000" step="1" placeholder="150"> ${HT_AREAS_ALL.map(a => `<label class="dn-toggle dn-toggle--sm"><input type="checkbox" class="pg-dn-route-auto-area" value="${a}"${a === 'kanto' || a === 'outland' ? ' checked' : ''}><span class="sw"></span>${a}</label>`).join('')} <button type="button" class="dn-btn dn-btn--sm" id="pg-dn-route-auto" title="Monta as etapas sozinho, do nível atual até o alvo, usando o nível escolhido em &quot;Nível que conta na rota&quot; (treinador ou líder). Cria uma rota nova e a deixa ativa.">⚙ Criar rota</button></div>
+                        <p class="dn-help">"Criar rota": do nível atual até o alvo, escolhe em cada faixa a hunt de maior XP estimado para o seu líder entre as que o nível já alcança, nas regiões marcadas. É uma estimativa (não mede); confira as etapas e ajuste à vontade.</p>
                         <div class="dn-actions">
                             <button type="button" class="dn-btn dn-btn--sm" id="pg-dn-route-import" title="Cole o texto da aba Rota otimizada do PIW Tools e o script monta as etapas.">Importar do PIW Tools</button>
                             <button type="button" class="dn-btn dn-btn--sm" id="pg-dn-route-piwlink" title="Copia o link do gerador de rota do PIW Tools já com o líder e o nível atuais.">Copiar link do PIW Tools</button>
@@ -16534,6 +16598,23 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             copyText(url).then(ok => flash(ok ? `✔ Link copiado${lider?.name ? ` (${lider.name} nível ${lider.level})` : ' (time ainda não lido: escolha o Pokémon no site)'}. Abra no navegador, copie as etapas e use "Importar do PIW Tools".` : `⚠ Não copiou. Link: ${url}`, ok ? 'ok' : 'warn', 9000));
         };
 
+        // ---- Criar a rota sozinho (v3.99.0): imediato, como o Importar rota; não liga "Seguir a rota".
+        $('#pg-dn-route-auto').onclick = async () => {
+            const alvo = parseInt($('#pg-dn-route-auto-lv').value, 10) || 0;
+            if (alvo < 2) { flash('⚠ Digite o nível alvo (ex.: 150).', 'warn'); return; }
+            const regioes = [...panel.querySelectorAll('.pg-dn-route-auto-area:checked')].map(c => c.value);
+            const salvou = saveIfDirty();   // leva o "Nível que conta na rota" escolhido na tela
+            flash('⚙ Montando a rota…', 'info', 4000);
+            const r = await routeAutoBuild(alvo, regioes, cfg.routeBy);
+            if (!r.route.length) { flash(`✖ Não criei a rota: ${r.motivo}.`, 'error'); return; }
+            const quem = r.by === 'treinador' ? 'treinador' : 'líder';
+            const name = `Auto ${quem} até ${alvo}`;
+            const existia = Boolean(cfg.routes?.[name]);
+            createRoute(name, r.route);
+            dirty = false; fill();
+            flash(`${salvou ? '✔ Salvo · ' : '✔ '}Rota "${name}" ${existia ? 'refeita' : 'criada'} e ativa (${quem} do lv ${r.from} ao ${alvo}): ${r.route.map(x => `${x.slug} ${x.level}`).join(' · ')}${r.semLider ? ' · líder não achado no catálogo: escolhi só pelo XP' : ''}${cfg.routeEnabled ? '' : ' · marque "Seguir a rota" e Salve para valer'}.`, 'ok', 15000);
+        };
+
         // ---- Exportar / importar SÓ a rota de treino (v3.27.0): para levar uma rota a outra conta sem mexer no
         // resto da config. Formato: { _piwDiscordNotifyRoute: 1, _versao, _exportadoEm, _conta, name, route:[{slug, level}] }.
         // O Exportar leva o que está NA TELA (texto das etapas, mesmo sem salvar) com o nome da rota ativa. O Importar
@@ -17150,7 +17231,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // qualquer edição marca "não salvo" e recalcula resumos e badges
         const onEdit = (e) => {
-            if (e.target.closest('#pg-dn-import-box, #pg-dn-route-import-box, #pg-dn-route-share-box, #pg-dn-route-name-box, #pg-dn-snap-box') || e.target.id === 'pg-dn-route-sel' || e.target.id === 'pg-dn-sell-search' || e.target.id === 'pg-dn-raidfam-search' || e.target.id === 'pg-dn-sell-order' || e.target.id === 'pg-dn-boss-key' || e.target.id === 'pg-dn-boss-count' || e.target.id === 'pg-dn-ht-list' || e.target.id === 'pg-dn-ht-min' || e.target.id === 'pg-dn-ht-cap' || e.target.id === 'pg-dn-ht-tol' || e.target.closest('#pg-dn-ht-areas')) return;   // v3.86.0: teste de hunts não passa pelo Salvar
+            if (e.target.closest('#pg-dn-import-box, #pg-dn-route-import-box, #pg-dn-route-share-box, #pg-dn-route-name-box, #pg-dn-snap-box, #pg-dn-route-auto-box') || e.target.id === 'pg-dn-route-sel' || e.target.id === 'pg-dn-sell-search' || e.target.id === 'pg-dn-raidfam-search' || e.target.id === 'pg-dn-sell-order' || e.target.id === 'pg-dn-boss-key' || e.target.id === 'pg-dn-boss-count' || e.target.id === 'pg-dn-ht-list' || e.target.id === 'pg-dn-ht-min' || e.target.id === 'pg-dn-ht-cap' || e.target.id === 'pg-dn-ht-tol' || e.target.closest('#pg-dn-ht-areas')) return;   // v3.86.0: teste de hunts não passa pelo Salvar
             if (!e.target.matches('input, select, textarea')) return;
             dirty = true;
             renderDirty();
