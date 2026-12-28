@@ -73,7 +73,7 @@ assert(m.levelTarget() === 0, 'sem alvo após a rota (levelAlertAt 0)');
     const { api, state: st, cfg: c } = loadLevelModule({
         levelAlertAt: 0, levelSwap: false, routeEnabled: true, routeBy: 'treinador', mentionUserId: '',
         route: [{ slug: 'a', level: 10 }, { slug: 'b', level: 20 }, { slug: 'c', level: 30 }], routeStage: 0,
-    });
+    }, { huntSlug: 'a' });
     const sum = () => st.sent.filter(o => o.type === 'poke-summon');
     const enters = () => st.sent.filter(o => o.type === 'enter-hunt').map(o => o.slug);
     assert(api.levelTarget() === 0 && api.swapEnabled() === false, 'pelo treinador: sem alvo nem troca de líder');
@@ -110,6 +110,26 @@ assert(m.levelTarget() === 0, 'sem alvo após a rota (levelAlertAt 0)');
     api2.trainerSetLevel(12); api2.trainerRouteCheck();
     assert(c2.routeStage === 1 && !st2.sent.some(o => o.type === 'enter-hunt') && /Rota concluída/.test(st2.hooks[0].desc), 'rota concluída pelo treinador, sem troca de hunt');
     assert(api2.trainerRouteCheck() === false, 'rota concluída: nada mais');
+}
+
+// v3.100.1: pelo treinador a rota manda na hunt — conta em geodude com a etapa em 'a' entra em 'a' (com ou sem nível lido)
+{
+    for (const lv of [0, 5]) {
+        const { api, state: st, cfg: c } = loadLevelModule({
+            levelAlertAt: 0, levelSwap: false, routeEnabled: true, routeBy: 'treinador', mentionUserId: '',
+            route: [{ slug: 'a', level: 10 }, { slug: 'b', level: 20 }], routeStage: 0,
+        }, { huntSlug: 'geodude' });
+        if (lv) api.trainerSetLevel(lv);
+        api.trainerRouteCheck();
+        const enters = st.sent.filter(o => o.type === 'enter-hunt').map(o => o.slug);
+        assert(enters.join() === 'a' && c.routeStage === 0, 'fora da hunt da etapa: entra nela (lv ' + lv + '): ' + JSON.stringify(st.sent));
+        assert(st.logs.some(l => l[0] === 'rota-treinador-entra' && l[1].de === 'geodude'), 'log da entrada');
+        api.trainerRouteCheck();
+        assert(st.sent.filter(o => o.type === 'enter-hunt').length === 1, 'não repete a entrada em seguida');
+    }
+    const { api, state: st } = loadLevelModule({ routeEnabled: true, routeBy: 'lider', mentionUserId: '', route: [{ slug: 'a', level: 10 }], routeStage: 0 }, { huntSlug: 'geodude' });
+    api.trainerSetLevel(5); api.trainerRouteCheck();
+    assert(!st.sent.length, 'pelo líder nada muda');
 }
 
 // falha de entrada: sem field em 30 s, 2 tentativas, depois aviso

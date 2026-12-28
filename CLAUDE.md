@@ -359,7 +359,9 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   no Salvar; `trainerLevelNow` = maior entre a leitura e o `__poke.api` da tela). O `level` do `field-kill` NÃO decide (não confirmado se
   é do treinador ou do líder; log `treinador-abate` 1x para conferir). Espera hold/boss/invasão/viagem/cura/troca/Daily
   (`rota-treinador-espera`). Formato do GET ainda NÃO visto no log — `treinador-campos`; logs `treinador-nivel`, `treinador-erro`,
-  `rota { modo:'treinador' }`. Casos "pelo nível do TREINADOR" do `test/route.test.js`.
+  `rota { modo:'treinador' }`. Casos "pelo nível do TREINADOR" do `test/route.test.js`. v3.100.1 (conta com a etapa em delibird
+  seguia em geodude: Daily Kill/hunt padrão devolviam para lá): pelo treinador a rota MANDA na hunt — `trainerEnsureHunt` entra na hunt da
+  etapa atual quando a conta está em outra (1x/3 min, 3 sem chegar = 30 min; espera os mesmos bloqueios; log `rota-treinador-entra`).
   v3.99.0 (pedido do usuário em 28/12/2026: "coloco target lvl 150 para o treinador e a rota se cria sozinha"): linha "Criar sozinho até
   o nível N" + regiões (`.pg-dn-route-auto-area`, padrão kanto + outland) + botão "⚙ Criar rota" (`#pg-dn-route-auto`, imediato, fora do
   Salvar, como o Importar rota; NÃO liga "Seguir a rota"). `routeAutoBuild(alvo, regiões, cfg.routeBy)` (no módulo do Teste de hunts, usa

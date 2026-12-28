@@ -10,7 +10,7 @@ const SCRIPT = path.join(__dirname, '..', 'piw-discord-notify.user.js');
 const START = '    // ---- Alerta de nível do líder';
 const END = '    // ---- Alerta de estoque de bolas';
 
-function loadLevelModule(cfg) {
+function loadLevelModule(cfg, init = {}) {
     const src = fs.readFileSync(SCRIPT, 'utf8');
     const a = src.indexOf(START), b = src.indexOf(END);
     if (a < 0 || b < 0) throw new Error('marcadores do módulo de nível não encontrados no script');
@@ -23,6 +23,7 @@ function loadLevelModule(cfg) {
         lastSocket: { dispatchEvent: (ev) => { state.nudges.push(JSON.parse(ev.data)); return true; } },
         MessageEvent: class { constructor(type, init) { this.type = type; this.data = init.data; } },
         huntCatalog: null,
+        huntSlug: init.huntSlug != null ? init.huntSlug : null,
         logEvent: (k, d) => state.logs.push([k, d]),
         postWebhook: (k, p, m) => { state.hooks.push({ kind: k, content: p.content || '', desc: p.embeds?.[0]?.description || '', meta: m }); return Promise.resolve(true); },
         playerName: () => 'Teste',

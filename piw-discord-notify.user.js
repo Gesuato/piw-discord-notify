@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.100.0
+// @version      3.100.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.100.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.100.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -1013,14 +1013,38 @@
         if (typeof dailyWantsHunt === 'function' && dailyWantsHunt()) return 'Daily Kill em andamento';
         return null;
     }
+    // v3.100.1 (relato do usuário em 28/12/2026: rota ligada com a etapa em delibird e a conta seguia matando geodude): pelo
+    // treinador a rota MANDA na hunt — fora da hunt da etapa atual, entra nela (antes só trocava quando a etapa fechava, e a
+    // Daily Kill / hunt padrão devolviam a conta para outra hunt). 1 tentativa a cada 3 min; 3 sem chegar = espera 30 min.
+    let trainerEnsureAt = 0, trainerEnsureTries = 0, trainerEnsureSlug = '';
+    function trainerEnsureHunt(etapa, lv) {
+        if (!etapa || !etapa.slug) return false;
+        const alvo = String(etapa.slug).toLowerCase();
+        const atual = String((typeof huntSlug !== 'undefined' && huntSlug) || '').toLowerCase();
+        if (atual === alvo) { trainerEnsureTries = 0; trainerEnsureSlug = alvo; return false; }
+        if (trainerEnsureSlug !== alvo) { trainerEnsureSlug = alvo; trainerEnsureTries = 0; trainerEnsureAt = 0; }
+        const motivo = trainerRouteWait();
+        if (motivo) {
+            if (Date.now() - trainerWaitLogAt > 5 * 60 * 1000) { trainerWaitLogAt = Date.now(); logEvent('rota-treinador-espera', { treinador: lv || null, hunt: alvo, de: atual || null, motivo }); }
+            return false;
+        }
+        const gap = trainerEnsureTries >= 3 ? 30 * 60 * 1000 : 3 * 60 * 1000;
+        if (trainerEnsureAt && Date.now() - trainerEnsureAt < gap) return false;
+        if (trainerEnsureTries >= 3) trainerEnsureTries = 0;
+        trainerEnsureAt = Date.now();
+        trainerEnsureTries++;
+        logEvent('rota-treinador-entra', { hunt: alvo, de: atual || null, treinador: lv || null, tentativa: trainerEnsureTries });
+        switchHunt(etapa.slug, 1);
+        return true;
+    }
     function trainerRouteCheck() {
         if (!trainerRouteOn()) return false;
         const lv = trainerLevelNow();
-        if (!lv) return false;
         const lista = routeList();
         const i = Number(cfg.routeStage) || 0;
+        if (!lv) { trainerEnsureHunt(lista[i], 0); return false; }
         const j = routeStageFor(lv, i);
-        if (j === i) return false;
+        if (j === i) { trainerEnsureHunt(lista[i], lv); return false; }
         const motivo = trainerRouteWait();
         if (motivo) {
             if (Date.now() - trainerWaitLogAt > 5 * 60 * 1000) { trainerWaitLogAt = Date.now(); logEvent('rota-treinador-espera', { treinador: lv, etapa: i + 1, motivo }); }
