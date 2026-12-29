@@ -190,6 +190,14 @@ setTimeout(() => {
         const cfgGift = JSON.parse(window.localStorage.getItem('pgDiscordNotifyCfg'));
         log('gift salvo=' + cfgGift.giftEnabled + ' center=' + cfgGift.giftCenterMode + ' | status=' + $('#pg-dn-gift-status').textContent + ' | msg=' + $('#pg-dn-msg').textContent.slice(0, 160));
         $('#pg-dn-gift').checked = false; fire($('#pg-dn-gift'), 'change'); $('#pg-dn-save').click();
+        // ---- Boosts do Gift Center (v3.101.0): liga, marca só XP e Shiny Lure, salva e confere cfg/status ----
+        $('#pg-dn-boost').checked = true; fire($('#pg-dn-boost'), 'change');
+        for (const c of panel.querySelectorAll('.pg-dn-boost-key')) { c.checked = ['xp', 'shinycharm'].includes(c.value); fire(c, 'change'); }
+        $('#pg-dn-save').click();
+        const cfgBoost = JSON.parse(window.localStorage.getItem('pgDiscordNotifyCfg'));
+        if (!(cfgBoost.boostEnabled === true && JSON.stringify(cfgBoost.boostKeys) === JSON.stringify(['xp', 'shinycharm']))) throw new Error('boosts nao salvaram: ' + JSON.stringify([cfgBoost.boostEnabled, cfgBoost.boostKeys]));
+        log('boost salvo=' + cfgBoost.boostEnabled + ' tipos=' + cfgBoost.boostKeys.join(',') + ' | status=' + $('#pg-dn-boost-status').textContent);
+        $('#pg-dn-boost').checked = false; fire($('#pg-dn-boost'), 'change'); $('#pg-dn-save').click();
         // ---- Poke Slot Machine (v3.26.0): liga, escreve a lista de pedidos, salva e confere status/cfg ----
         $('#pg-dn-slot').checked = true; fire($('#pg-dn-slot'), 'change');
         $('#pg-dn-slot-wanted').value = 'Dratini, Larvitar'; fire($('#pg-dn-slot-wanted'), 'input');

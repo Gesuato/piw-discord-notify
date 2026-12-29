@@ -437,6 +437,20 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   `{ granted }`. `giftTick` a cada 1 min relê a cada 30 min (5 min enquanto não liberou), resgata e entrega pelo Gift Center
   o do dia (mesmo `label`) ou tudo; '' = deixa no correio (boosts começam a contar na entrega). Aviso em `alert`;
   logs `gift`, `gift-resgate`, `gift-center`, `gift-erro`. Teste: `node test/gift.test.js` (`loadGiftModule`).
+- Boosts do Gift Center (v3.101.0, aba Treino → Boosts do Gift Center, `cfg.boostEnabled` + `cfg.boostKeys` (xp, pokexp, loot, capture,
+  shinycharm; padrão os 4 primeiros); módulo `// ---- Boosts do Gift Center (v3.101.0)` entre o Daily Gift e o Passe, DENTRO do recorte do
+  `loadGiftModule`; pedido do usuário em 29/12/2026: "resgatar os boosts selecionados após acabar o que já tem ou não tiver, no gift
+  center"; bundle de 29/12/2026, formatos ainda NÃO vistos no log — `boosts-campos`, `boost-correio`): a tela manda `boosts-refresh` e o
+  servidor responde `boosts { boosts[{ key, pct, until, frozen?, remainingMs?, live?, extra? }] }` (chaves da loja: xp, pokexp, loot,
+  capture, shinycharm; outras: borage, shinylock, discord, stream, cast, album, completion, raidwin). O presente do correio NÃO traz o
+  tipo (`{ id, label, icon, grantedBy }`): `boostGiftKey` classifica pelo rótulo ("XP Boost 1h", "XP Boost Pokémon", "Loot Boost",
+  "Capture Boost", "Shiny Secret Lure") e, sem bater, pelo ícone (exp.png, boost.png, loot.png, catch.png, shinysecretlure.png).
+  `boostTick` (1 min, SÓ dentro de hunt, `tripInHunt`) pede o frame; `boostOnFrame` → `boostCheck`: tipo marcado sem boost ativo (ativo,
+  `frozen` com tempo ou `live` = não mexe) → lê o correio (sem presente do tipo, relê a cada 5 min) e entrega UM, o de menos horas;
+  espera 2 min pelo frame antes de outro do mesmo tipo; 2 entregas que não ativaram o tipo = 6 h parado (`boost-nao-ativou`), para não
+  esvaziar o correio por classificação errada. Com o módulo ligado o Daily Gift (modos `daily`/`all`) deixa no correio os boosts dos
+  tipos marcados (`boostHoldsGift`, log `gift-center { guardadoParaBoost }`). Sem aviso no Discord. Logs `boosts-campos`, `boosts`,
+  `boost-correio`, `boost-resgate`, `boost-erro`, `boost-nao-ativou`. Casos 10–15 do `test/gift.test.js` (`state.sent`, `state.inHunt`).
 - Passe de Temporada (v3.90.0, aba Treino → Passe de Temporada, `cfg.passEnabled` (v3.90.1: LIGADO por padrão, pedido do usuário; `loadCfg` liga 1x
   config sem `passDefaultOn`) + `cfg.passPremium`; módulo `// ---- Passe de Temporada`
   entre o Daily Gift e o Breeding; bundle de 18/12/2026, formato ainda NÃO visto no log — `passe-campos`): pedido do usuário ("resgatar a

@@ -104,6 +104,12 @@ e `error { message }` (resposta de ação recusada; o script os trata em `handle
   de mensagens/correio, `GET /api/game/gifts` → `{ gifts:[{ id, label, icon, grantedBy }] }`) e precisa de
   `POST /api/game/gifts/{id}/claim {}` → `{ granted }` (texto) para chegar à conta; a tela dispara `pw:boosts-changed`, ou seja,
   presentes podem ser boosts (começam a contar no claim). A janela repete o GET do Gift Center a cada 8 s enquanto aberta.
+- **Boosts ativos** (bundle de 29/12/2026, ainda não visto no log): a tela manda `boosts-refresh` (ao montar, no foco da janela e no
+  evento `pw:boosts-changed`) e o servidor responde `boosts { boosts:[{ key, pct, until, frozen?, remainingMs?, live?, extra?, lootPct?,
+  catchPct? }] }`. Chaves: `xp`, `pokexp`, `loot`, `capture`, `shinycharm` (os 5 da Diamond Store: +50% XP, +50% XP Pokémon, +40% loot,
+  captura ×2, Shiny Secret Lure), `borage`, `shinylock` (debuff), `discord`, `stream`, `cast`, `album`, `completion`, `raidwin`.
+  `frozen` = pausado (mostra `remainingMs`); `live` = sem prazo (call/stream). Rótulo de recompensa de boost na tela: `<nome> <horas>h`
+  ("XP Boost 1h"); ícones `/assets/diamondstore/{exp,boost,loot,catch,shinysecretlure}.png`. Usado pelo módulo "Boosts do Gift Center" (v3.101.0).
 - Clãs (janela "Clãs", levantado em 27/09/2026; usado pelo módulo Clã, v3.17.0): `GET /api/game/clans` → `{ clan,
   clanRank, level, diamonds, canJoin, joinLevel, nextTask:{ rank, name, level, levelOk, items:[{ itemId, name, icon, have,
   need }], caught:[{ speciesId, name, have, need }], kills:[{ type, have, need }], rewardXp, ok, goldOk, goldCost } | null }`;

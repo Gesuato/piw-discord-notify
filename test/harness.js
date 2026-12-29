@@ -709,10 +709,12 @@ function loadGiftModule(cfg, init) {
     const mod = src.slice(a, b);
     const clock = { now: Date.now() };
     const FakeDate = new Proxy(Date, { get(t, k) { return k === 'now' ? () => clock.now : t[k]; } });
-    const state = { calls: [], hooks: [], logs: [], longTimers: [] };
+    const state = { calls: [], hooks: [], logs: [], longTimers: [], sent: [], inHunt: init.inHunt !== false };
     const normalize = (v) => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
     const ctx = {
         cfg,
+        sendGame: (m) => { state.sent.push(m); return true; },   // v3.101.0: boosts do Gift Center
+        tripInHunt: () => state.inHunt,
         gameApi: (url, opts) => { state.calls.push({ url, opts }); return Promise.resolve().then(() => init.api(url, opts)); },
         logEvent: (k, d) => state.logs.push([k, d]),
         postWebhook: (k, p, m) => { state.hooks.push({ kind: k, content: p.content || '', desc: p.embeds?.[0]?.description || '', meta: m }); return Promise.resolve(true); },
@@ -726,6 +728,7 @@ function loadGiftModule(cfg, init) {
     const factory = new Function(...Object.keys(ctx), mod + `
         return {
             giftTick, giftStatus, giftCenterMode, scheduleGiftCheck, parseGift,
+            boostTick, boostOnFrame, boostCheck, boostStatus, boostGiftKey, boostKeys, boostHoldsGift, boostReset,
             get gift() { return gift; },
             get giftLast() { return giftLast; },
             get giftFailedAt() { return giftFailedAt; },

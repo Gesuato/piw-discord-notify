@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.100.1
+// @version      3.101.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.100.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.101.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -117,6 +117,8 @@
         dailyAreas: ['kanto', 'outland'], // v3.37.0: regiões de hunt aceitas pela daily sozinha (orre fica de fora por padrão)
         dailyAuto: false,       // v3.16.0: fazer a daily sozinho (escolhe missão e Pokémon do time, vai e volta)
         giftEnabled: false,     // v3.24.0 Daily Gift: resgatar o presente do dia (calendário de 28 dias) sozinho
+        boostEnabled: false,    // v3.101.0 Boosts do Gift Center: entregar um boost do correio quando o tipo marcado não está ativo
+        boostKeys: ['xp', 'pokexp', 'loot', 'capture'], // ...tipos marcados (xp, pokexp, loot, capture, shinycharm)
         giftCenterMode: 'daily', // ...e no Gift Center (correio): 'daily' = entregar só o do dia | 'all' = tudo que aparecer | '' = não mexer
         passEnabled: true,      // v3.90.0 Passe de Temporada: resgatar sozinho as recompensas grátis dos níveis alcançados (v3.90.1: LIGADO por padrão)
         passDefaultOn: true,    // v3.90.1: marca de migração — config sem ela (salva na v3.90.0 com o padrão desligado) liga o passe uma vez
@@ -4496,8 +4498,10 @@
             logEvent('gift-erro', { etapa: 'gift-center', erro: String(err?.message || err) });
             return granted;
         }
-        const alvo = label ? lista.filter(g => normalize(g?.label) === normalize(label)) : lista;
-        if (label && !alvo.length) logEvent('gift-center', { aviso: 'o presente do dia não apareceu no Gift Center', esperado: label, la: lista.map(g => g?.label) });
+        let alvo = label ? lista.filter(g => normalize(g?.label) === normalize(label)) : lista;
+        const guardados = alvo.filter(g => boostHoldsGift(g));   // v3.101.0: boosts dos tipos marcados ficam para o módulo dos boosts
+        if (guardados.length) { alvo = alvo.filter(g => !guardados.includes(g)); logEvent('gift-center', { guardadoParaBoost: guardados.map(g => g?.label) }); }
+        if (label && !alvo.length && !guardados.length) logEvent('gift-center', { aviso: 'o presente do dia não apareceu no Gift Center', esperado: label, la: lista.map(g => g?.label) });
         for (const g of alvo) {
             if (!g?.id) continue;
             try {
@@ -4531,6 +4535,197 @@
             }],
         }, { evento: resgatado ? 'gift-resgate' : 'gift-center', dia: resgatado ? resgatado.day : null, presente, entregues: granted });
     }
+
+    // ---- Boosts do Gift Center (v3.101.0) ----
+    // Pedido do usuário em 29/12/2026: "resgatar os boosts selecionados após acabar o que já tem, ou se não tiver, no Gift
+    // Center (mail box)". Bundle de 29/12/2026 (formatos ainda NÃO vistos no log — `boosts-campos` e `boost-correio`):
+    //   socket: a tela manda `boosts-refresh` e o servidor responde `boosts { boosts:[{ key, pct, until, frozen?, remainingMs?,
+    //           live?, extra?, lootPct?, catchPct? }] }`. Chaves: xp, pokexp, loot, capture, shinycharm (as 5 da loja) e as
+    //           que não vêm do correio (borage, shinylock, discord, stream, cast, album, completion, raidwin).
+    //   correio: GET /api/game/gifts -> { gifts:[{ id, label, icon, grantedBy }] } — o presente NÃO traz o tipo; o script
+    //           classifica pelo rótulo ("XP Boost 1h", "XP Boost Pokémon", "Loot Boost", "Capture Boost", "Shiny Secret Lure")
+    //           e, sem bater, pelo ícone da loja (exp.png, boost.png, loot.png, catch.png, shinysecretlure.png).
+    // Fluxo: tique de 1 min, só dentro de hunt, pede `boosts-refresh`; no frame, para cada tipo marcado SEM boost ativo, lê o
+    // correio e entrega UM presente daquele tipo (o de menos horas primeiro). Boost ativo, pausado (`frozen`) ou `live` = não
+    // mexe. Depois de entregar espera 2 min pelo frame mostrar o boost; 2 entregas seguidas que não ativaram o tipo (rótulo
+    // classificado errado) = o tipo fica 6 h parado (log `boost-nao-ativou`), para nunca esvaziar o correio à toa.
+    // Com o módulo ligado, o Daily Gift não entrega os boosts dos tipos marcados (`boostHoldsGift`): ficam para cá.
+
+    const BOOST_KEYS = ['xp', 'pokexp', 'loot', 'capture', 'shinycharm'];
+    const BOOST_NAMES = { xp: 'XP Boost', pokexp: 'XP Boost Pokémon', loot: 'Loot Boost', capture: 'Capture Boost', shinycharm: 'Shiny Secret Lure' };
+    const BOOST_ICONS = { 'exp.png': 'xp', 'boost.png': 'pokexp', 'loot.png': 'loot', 'catch.png': 'capture', 'shinysecretlure.png': 'shinycharm' };
+    const BOOST_TICK_MS = 60 * 1000;
+    const BOOST_FRAME_MAX_MS = 3 * 60 * 1000;        // frame `boosts` mais velho que isso não decide nada
+    const BOOST_MAIL_GAP_MS = 5 * 60 * 1000;         // correio sem presente do tipo: relê de 5 em 5 min
+    const BOOST_CLAIM_WAIT_MS = 2 * 60 * 1000;       // depois de entregar, espera o frame mostrar o boost
+    const BOOST_MISS_MAX = 2;
+    const BOOST_MISS_PAUSE_MS = 6 * 60 * 60 * 1000;
+    const BOOST_ERR_WAIT_MS = 10 * 60 * 1000;
+
+    let boostActive = null;          // { key: { until, frozen, remainingMs, live, pct } } do último frame `boosts`
+    let boostFrameAt = 0;
+    let boostMail = null;            // [{ id, label, key, hours }] da última leitura do correio (só os que são boost)
+    let boostMailAt = 0;
+    let boostBusy = false;
+    let boostClaim = {};             // key -> { at, label, seen } da última entrega do tipo
+    let boostMiss = {};              // key -> { n, until } entregas que não ativaram o tipo
+    let boostErrAt = 0;
+    let boostLast = null;            // { key, label, at } da última entrega (status do painel)
+    let boostFieldsLogged = false;
+    let boostSig = '';
+    let boostMailSig = '';
+    let onBoostChange = null;        // callback do painel
+
+    function boostKeys(d) {
+        d = d || cfg;
+        return Array.isArray(d.boostKeys) ? BOOST_KEYS.filter(k => d.boostKeys.includes(k)) : ['xp', 'pokexp', 'loot', 'capture'];
+    }
+    function boostOn(d) { d = d || cfg; return Boolean(d.boostEnabled) && boostKeys(d).length > 0; }
+    function boostInHunt() { return typeof tripInHunt === 'function' ? Boolean(tripInHunt()) : true; }
+    // Tipo de boost de um presente do correio (null = não é um dos 5 boosts).
+    function boostGiftKey(g) {
+        const n = normalize(g?.label);
+        if (/borage/.test(n)) return null;
+        if (/shiny/.test(n) && /lure|isca/.test(n)) return 'shinycharm';
+        if (/boost/.test(n)) {
+            if (/loot|drop/.test(n)) return 'loot';
+            if (/captur|catch/.test(n)) return 'capture';
+            if (/\b(xp|exp)\b/.test(n)) return /pok/.test(n) ? 'pokexp' : 'xp';
+        }
+        const file = String(g?.icon || '').split('/').pop().toLowerCase();
+        return BOOST_ICONS[file] || null;
+    }
+    function boostGiftHours(g) { const m = /(\d+)\s*h\b/i.exec(String(g?.label || '')); return m ? Number(m[1]) : 0; }
+    function boostHoldsGift(g) { return boostOn() && boostKeys().includes(boostGiftKey(g)); }
+    function boostLeftMs(key, now) {
+        const e = boostActive && boostActive[key];
+        if (!e) return 0;
+        if (e.live) return 60 * 1000;
+        if (e.frozen) return Math.max(0, e.remainingMs);
+        return Math.max(0, e.until - (now || Date.now()));
+    }
+    function boostIsActive(key, now) { return boostLeftMs(key, now) > 0; }
+    function boostFmt(ms) {
+        const min = Math.max(1, Math.round(ms / 60000));
+        return min >= 60 ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}` : `${min} min`;
+    }
+    function boostAsk() { if (typeof sendGame === 'function') sendGame({ type: 'boosts-refresh' }); }
+
+    function boostOnFrame(msg) {
+        const list = Array.isArray(msg?.boosts) ? msg.boosts : [];
+        const now = Date.now();
+        if (!boostFieldsLogged && list.length) {
+            boostFieldsLogged = true;
+            logEvent('boosts-campos', { raiz: Object.keys(msg), boost: Object.keys(list[0] || {}), chaves: list.map(b => b?.key) });
+        }
+        const map = {};
+        for (const b of list) {
+            if (!b || !b.key) continue;
+            map[String(b.key)] = { until: Number(b.until) || 0, frozen: Boolean(b.frozen), remainingMs: Number(b.remainingMs) || 0, live: Boolean(b.live), pct: Number(b.pct) || 0 };
+        }
+        boostActive = map;
+        boostFrameAt = now;
+        const ativos = Object.keys(map).filter(k => boostIsActive(k, now)).sort();
+        const sig = ativos.map(k => `${k}${map[k].frozen ? '*' : ''}`).join(',');
+        if (sig !== boostSig) {
+            boostSig = sig;
+            logEvent('boosts', { ativos: ativos.map(k => ({ tipo: k, resta: boostFmt(boostLeftMs(k, now)), pausado: map[k].frozen || undefined })) });
+        }
+        for (const k of Object.keys(boostClaim)) if (boostIsActive(k, now)) { boostClaim[k].seen = true; delete boostMiss[k]; }
+        if (onBoostChange) { try { onBoostChange(); } catch { /* painel fechado */ } }
+        return boostCheck();
+    }
+    function boostTick() {
+        if (!boostOn() || !boostInHunt()) return;
+        boostAsk();
+    }
+    // Tipos marcados que estão sem boost e podem receber um agora.
+    function boostWanted(now) {
+        return boostKeys().filter(k => !boostIsActive(k, now)
+            && !(boostClaim[k] && now - boostClaim[k].at < BOOST_CLAIM_WAIT_MS)
+            && !(boostMiss[k] && boostMiss[k].until > now));
+    }
+    async function boostCheck() {
+        if (!boostOn() || boostBusy || !boostInHunt()) return;
+        const now = Date.now();
+        if (!boostFrameAt || now - boostFrameAt > BOOST_FRAME_MAX_MS) return;
+        // entrega que não ativou o tipo (frame de DEPOIS da entrega, passados os 2 min)
+        for (const k of Object.keys(boostClaim)) {
+            const c = boostClaim[k];
+            if (c.seen || now - c.at < BOOST_CLAIM_WAIT_MS || boostFrameAt < c.at + 5000 || boostIsActive(k, now)) continue;
+            const m = boostMiss[k] || { n: 0, until: 0 };
+            m.n += 1;
+            if (m.n >= BOOST_MISS_MAX) m.until = now + BOOST_MISS_PAUSE_MS;
+            boostMiss[k] = m;
+            delete boostClaim[k];
+            logEvent('boost-nao-ativou', { tipo: k, presente: c.label, vezes: m.n, parado: m.until > now ? '6 h' : undefined });
+        }
+        const wanted = boostWanted(now);
+        if (!wanted.length) return;
+        if (boostErrAt && now - boostErrAt < BOOST_ERR_WAIT_MS) return;
+        if (boostMail && now - boostMailAt < BOOST_MAIL_GAP_MS && !wanted.some(k => boostMail.some(g => g.key === k))) return;
+        boostBusy = true;
+        const feitos = [];
+        try {
+            const r = await gameApi(GIFT_CENTER_URL);
+            const gifts = Array.isArray(r?.gifts) ? r.gifts : [];
+            boostMail = gifts.filter(g => g && g.id).map(g => ({ id: g.id, label: String(g.label || ''), key: boostGiftKey(g), hours: boostGiftHours(g) })).filter(g => g.key);
+            boostMailAt = Date.now();
+            const sig = JSON.stringify(gifts.map(g => [g?.label, g?.icon]));
+            if (sig !== boostMailSig) {
+                boostMailSig = sig;
+                logEvent('boost-correio', { total: gifts.length, presentes: gifts.slice(0, 30).map(g => ({ rotulo: g?.label, icone: g?.icon, tipo: boostGiftKey(g) })) });
+            }
+            for (const k of wanted) {
+                const alvo = boostMail.filter(g => g.key === k).sort((a, b) => (a.hours || 999) - (b.hours || 999))[0];
+                if (!alvo) continue;
+                try {
+                    const resp = await gameApi(`${GIFT_CENTER_URL}/${encodeURIComponent(alvo.id)}/claim`, { method: 'POST', body: '{}' });
+                    boostMail = boostMail.filter(g => g.id !== alvo.id);
+                    boostClaim[k] = { at: Date.now(), label: alvo.label, seen: false };
+                    boostLast = { key: k, label: alvo.label, at: Date.now() };
+                    feitos.push(k);
+                    logEvent('boost-resgate', { tipo: k, presente: alvo.label, resposta: resp?.granted ? String(resp.granted) : null, restamDoTipo: boostMail.filter(g => g.key === k).length });
+                } catch (err) {
+                    boostErrAt = Date.now();
+                    logEvent('boost-erro', { etapa: 'entrega', tipo: k, presente: alvo.label, erro: String(err?.message || err) });
+                }
+            }
+        } catch (err) {
+            boostErrAt = Date.now();
+            logEvent('boost-erro', { etapa: 'correio', erro: String(err?.message || err) });
+        } finally {
+            boostBusy = false;
+            if (feitos.length) {
+                try {
+                    if (typeof window !== 'undefined' && window.dispatchEvent) for (const ev of ['pw:boosts-changed', 'pw:mail-badge']) window.dispatchEvent(new Event(ev));
+                } catch { /* sem tela */ }
+                setTimeout(boostAsk, 2000);
+            }
+            if (onBoostChange) { try { onBoostChange(); } catch { /* painel fechado */ } }
+        }
+        return feitos;
+    }
+    function boostStatus(d) {
+        d = d || cfg;
+        if (!d.boostEnabled) return 'desligado';
+        const keys = boostKeys(d);
+        if (!keys.length) return 'nenhum boost marcado';
+        if (!boostFrameAt) return boostInHunt() ? 'boosts ativos ainda não lidos' : 'fora de hunt: só resgata dentro de hunt';
+        const now = Date.now();
+        const partes = keys.map(k => {
+            const e = boostActive && boostActive[k];
+            const noCorreio = boostMail ? boostMail.filter(g => g.key === k).length : null;
+            const correio = noCorreio === null ? '' : noCorreio ? ` (${fmtNum(noCorreio)} no correio)` : ' (nenhum no correio)';
+            if (boostIsActive(k, now)) return `${BOOST_NAMES[k]}: ${e.live ? 'ativo' : e.frozen ? `pausado, ${boostFmt(boostLeftMs(k, now))}` : `ativo, ${boostFmt(boostLeftMs(k, now))}`}${noCorreio ? correio : ''}`;
+            if (boostMiss[k] && boostMiss[k].until > now) return `${BOOST_NAMES[k]}: entreguei e não ativou, parado por 6 h (veja o log)`;
+            return `${BOOST_NAMES[k]}: sem boost${correio}`;
+        });
+        if (boostLast) partes.push(`último resgate ${new Date(boostLast.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}: ${boostLast.label}`);
+        if (!boostInHunt()) partes.push('fora de hunt: só resgata dentro de hunt');
+        return partes.join(' · ');
+    }
+    function boostReset() { boostMailAt = 0; boostMail = null; boostMiss = {}; boostErrAt = 0; }
 
     // ---- Passe de Temporada: resgatar as recompensas grátis dos níveis alcançados (v3.90.0) ----
     // Pedido do usuário em 18/12/2026 ("recuperar a recompensa do passe de batalha grátis automaticamente"). A janela do
@@ -14102,6 +14297,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         if (message.type === 'field-kill') { idleOnAlive(); invOnKill(message); noteLeaderLevel(Number(message.level), 'field-kill', Boolean(message.leveledUp)); trainerOnKill(message); handleFieldKill(message); noteDailyKill(message); noteClanKill(message); noteProfKill(message); noteDepositDrop(message); guildOnKill(message); fishOnKill(message); farmOnKill(message); movesOnKill(message); htOnKill(message); luckOnKill(message); return; }
         if (message.type === 'inventory' && Array.isArray(message.items)) { clanOnInventory(message.items); supplyOnInventory(message.items); bossOnInventory(message.items); sellOnInventory(message.items); htOnInventory(message.items); return; }
         if (message.type === 'balls' && message.counts && typeof message.counts === 'object') { handleBalls(message); return; }
+        if (message.type === 'boosts') { boostOnFrame(message); return; }   // v3.101.0: boosts ativos (resgate dos boosts do Gift Center)
         if (message.type === 'autohelper') { handleAutoHelper(message); return; }   // v3.97.0: estado do Auto-Catch (troca de bola)
         if (message.type === 'pokes' && Array.isArray(message.list)) { logEvent('pokes-frame', { total: message.list.length, time: message.list.filter(p => p && p.team).map(p => `${p.name} lv${p.level}`), hunt: huntSlug || null }); updateTeam(message.list); healOnPokes(message.list); idleOnPokes(message.list);handlePokesList(message.list); pokeSellOnPokes(message.list); catchOnPokes(message.list); evolveOnPokes(message.list); breedOnPokes(message.list); return; }
 
@@ -14907,7 +15103,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
             }
             case 'treino': {
                 const nivel = d.routeEnabled || (Number(d.levelAlertAt) || 0) > 0;
-                if (!(nivel || d.dailyEnabled || d.giftEnabled || d.passEnabled || d.evolveEnabled || d.slotEnabled)) return 'off';
+                if (!(nivel || d.dailyEnabled || d.giftEnabled || d.boostEnabled || d.passEnabled || d.evolveEnabled || d.slotEnabled)) return 'off';
                 if (d.routeEnabled && (!rota.length || (Number(cfg.routeStage) || 0) >= rota.length)) return 'warn';
                 if ((d.routeEnabled || d.dailyEnabled || d.giftEnabled || d.passEnabled || d.evolveEnabled || d.slotEnabled) && !temAlertas) return 'warn'; // troca de hunt, daily, gift, evolução e slot machine avisam em Alertas
                 return 'on';
@@ -15242,6 +15438,13 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <label class="dn-field"><span>No Gift Center</span><select id="pg-dn-gift-center" class="dn-select"><option value="daily">entregar só o presente do dia</option><option value="all">entregar tudo que aparecer</option><option value="">não mexer (eu resgato no correio)</option></select></label>
                         <p class="dn-help">O jogo libera um presente por dia; resgatado, ele cai no Gift Center (correio 🎁) e precisa de um segundo resgate para chegar à conta. O script lê o calendário a cada 30 min, resgata o do dia e entrega pelo Gift Center conforme a opção acima. Boosts começam a contar na hora em que são entregues. Aviso no canal de Alertas.</p>
                         <div class="dn-status"><span>🎁</span><span id="pg-dn-gift-status"></span></div>
+                    </div>
+                    <div class="dn-section">
+                        <h3>Boosts do Gift Center</h3>
+                        <label class="dn-toggle"><input id="pg-dn-boost" type="checkbox"><span class="sw"></span>Resgatar boost do correio quando não houver um ativo <span class="dn-hint">(um por vez, por tipo)</span></label>
+                        <div class="dn-inline" id="pg-dn-boost-keys">Boosts: ${BOOST_KEYS.map(k => `<label class="dn-toggle dn-toggle--sm"><input type="checkbox" class="pg-dn-boost-key" value="${k}"><span class="sw"></span>${BOOST_NAMES[k]}</label>`).join('')}</div>
+                        <p class="dn-help">Para cada boost marcado, o script olha os boosts ativos da conta a cada minuto e, quando aquele tipo acabou (ou nunca esteve ativo), entrega UM presente desse tipo que estiver no Gift Center (correio 🎁), o de menos horas primeiro. Só resgata dentro de hunt, para o tempo não correr na cidade. Com isto ligado, o Daily Gift acima deixa no correio os boosts dos tipos marcados.</p>
+                        <div class="dn-status"><span>⚡</span><span id="pg-dn-boost-status"></span></div>
                     </div>
                     <div class="dn-section">
                         <h3>Passe de Temporada</h3>
@@ -15749,6 +15952,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 dailyAuto: $('#pg-dn-daily-auto').checked,
                 dailyAreas: [...panel.querySelectorAll('.pg-dn-daily-area:checked')].map(c => c.value),
                 giftEnabled: $('#pg-dn-gift').checked,
+                boostEnabled: $('#pg-dn-boost').checked,
+                boostKeys: [...panel.querySelectorAll('.pg-dn-boost-key:checked')].map(c => c.value),
                 passEnabled: $('#pg-dn-pass').checked,
                 passPremium: $('#pg-dn-pass-premium').checked,
                 evolveEnabled: $('#pg-dn-evolve').checked,
@@ -16304,6 +16509,11 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-gift-status').textContent = d.giftEnabled ? `Daily Gift: ${giftStatus(d)}` : 'Daily Gift desligado';
         }
         onGiftChange = () => { if (!panel.hidden) renderGift(); };
+        function renderBoost() {
+            const d = current();
+            $('#pg-dn-boost-status').textContent = d.boostEnabled ? `Boosts: ${boostStatus(d)}` : 'Boosts do Gift Center desligado';
+        }
+        onBoostChange = () => { if (!panel.hidden) renderBoost(); };
         function renderPass() {
             const d = current();
             $('#pg-dn-pass-status').textContent = d.passEnabled ? `Passe: ${passStatus(d)}` : 'Passe de Temporada desligado';
@@ -17206,7 +17416,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
 
         // ---- preencher e redesenhar tudo ----
         function renderLive() {
-            renderChannels(); renderQuality(); renderBalls(); renderSupply(); renderHeal(); renderIdle(); renderMarket(); renderFastBuy(); renderHold(); renderSellCount(); renderPokeSell(); renderCodex(); renderRoute(); renderDaily(); renderGift(); renderPass(); renderEvolve(); renderSlot(); renderBoss(); renderInv(); renderRaid(); renderDungeon(); renderBreed(); renderGuild(); renderFarm(); renderCatch(); renderClan(); renderDeposit(); renderTrip(); renderState();
+            renderChannels(); renderQuality(); renderBalls(); renderSupply(); renderHeal(); renderIdle(); renderMarket(); renderFastBuy(); renderHold(); renderSellCount(); renderPokeSell(); renderCodex(); renderRoute(); renderDaily(); renderGift(); renderBoost(); renderPass(); renderEvolve(); renderSlot(); renderBoss(); renderInv(); renderRaid(); renderDungeon(); renderBreed(); renderGuild(); renderFarm(); renderCatch(); renderClan(); renderDeposit(); renderTrip(); renderState();
         }
         function fill() {
             $('#pg-dn-hook').value = cfg.webhookUrl;
@@ -17303,6 +17513,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             $('#pg-dn-daily-auto').checked = Boolean(cfg.dailyAuto);
             for (const c of panel.querySelectorAll('.pg-dn-daily-area')) c.checked = dailyAreas().includes(c.value);
             $('#pg-dn-gift').checked = Boolean(cfg.giftEnabled);
+            $('#pg-dn-boost').checked = Boolean(cfg.boostEnabled);
+            for (const c of panel.querySelectorAll('.pg-dn-boost-key')) c.checked = boostKeys(cfg).includes(c.value);
             $('#pg-dn-pass').checked = Boolean(cfg.passEnabled);
             $('#pg-dn-pass-premium').checked = Boolean(cfg.passPremium);
             $('#pg-dn-evolve').checked = Boolean(cfg.evolveEnabled);
@@ -17469,6 +17681,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const recargaAntes = JSON.stringify([cfg.reloadEnabled, cfg.reloadEveryMin, cfg.reloadEveryMaxMin]);
             const dailyAntes = JSON.stringify([cfg.dailyEnabled, cfg.dailyClaim, cfg.dailyReturnSlug, cfg.dailyAuto, cfg.dailyAreas]);
             const giftAntes = JSON.stringify([cfg.giftEnabled, cfg.giftCenterMode]);
+            const boostAntes = JSON.stringify([cfg.boostEnabled, cfg.boostKeys]);
             const passAntes = JSON.stringify([cfg.passEnabled, cfg.passPremium]);
             const slotAntes = JSON.stringify([cfg.slotEnabled, cfg.slotWanted]);
             const gymAntes = JSON.stringify([cfg.gymEnabled, cfg.gymBonus, cfg.gymRedo]);
@@ -17524,6 +17737,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             if (JSON.stringify([cfg.reloadEnabled, cfg.reloadEveryMin, cfg.reloadEveryMaxMin]) !== recargaAntes) scheduleReload(); // faixa mudou: sorteia de novo
             if (JSON.stringify([cfg.dailyEnabled, cfg.dailyClaim, cfg.dailyReturnSlug, cfg.dailyAuto, cfg.dailyAreas]) !== dailyAntes) { dailyPickTried = 0; scheduleDailyCheck(500); } // daily mudou: lê a missão já (e pode escolher de novo)
             if (JSON.stringify([cfg.giftEnabled, cfg.giftCenterMode]) !== giftAntes) { giftFetchedAt = 0; scheduleGiftCheck(500); } // gift mudou: lê o calendário já
+            if (JSON.stringify([cfg.boostEnabled, cfg.boostKeys]) !== boostAntes) { boostReset(); boostTick(); } // v3.101.0: boosts mudaram: confere já
             if (JSON.stringify([cfg.passEnabled, cfg.passPremium]) !== passAntes) { passFetchedAt = 0; passFailedAt = 0; schedulePassCheck(800); } // v3.90.0: passe mudou: lê já
             if (JSON.stringify([cfg.slotEnabled, cfg.slotWanted]) !== slotAntes) { // slot machine mudou: rearma e relê a máquina já
                 slotFailedAt = 0;
@@ -17728,6 +17942,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 `${Object.keys(cfg.routes || {}).length} rotas de treino${cfg.routeName ? ` (ativa: ${cfg.routeName})` : ''}`,
                 `captura ${cfg.catchRouteEnabled ? 'ligada' : 'desligada'}`, `daily ${cfg.dailyEnabled ? (cfg.dailyAuto ? 'sozinha' : 'ligada') : 'desligada'}`,
                 `passe ${cfg.passEnabled ? (cfg.passPremium ? 'ligado + premium' : 'ligado') : 'desligado'}`,
+                `boosts ${cfg.boostEnabled ? `ligado (${boostKeys(cfg).join(', ') || 'nenhum tipo'})` : 'desligado'}`,
                 `gift ${cfg.giftEnabled ? ({ daily: 'ligado', all: 'ligado + Gift Center todo', '': 'ligado, fica no correio' })[giftCenterMode(cfg)] : 'desligado'}`,
                 `clã ${cfg.clanEnabled ? `${clanName(cfg.clanKey)}${cfg.clanRoute ? ' + caça' : ''}` : 'desligado'}`,
                 `guardar: ${[familyList(cfg).length ? `${familyList(cfg).length} itens → família` : '', cfg.depositItems ? `drops → ${cfg.depositItems === 'depot' ? 'Depot' : 'família'}` : '', cfg.depositPokes ? 'Pokémon → família' : ''].filter(Boolean).join(', ') || 'desligado'}${dropsVindos.length ? ` (${dropsVindos.length} drops conhecidos)` : ''}`,
@@ -17867,6 +18082,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
     setInterval(reloadTick, RELOAD_CHECK_MS);
     setInterval(dailyTick, DAILY_CHECK_MS);
     setInterval(giftTick, GIFT_TICK_MS);
+    setInterval(boostTick, BOOST_TICK_MS);   // v3.101.0: boosts do Gift Center
+    setTimeout(boostTick, 15000);
     setInterval(passTick, PASS_TICK_MS);
     setInterval(slotTick, SLOT_TICK_MS);
     setInterval(gymTick, GYM_TICK_MS);   // v3.45.0: ginásios (plano por prazo; desafio/resgate só na viagem)

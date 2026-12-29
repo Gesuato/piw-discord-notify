@@ -197,5 +197,91 @@ const urls = (state) => state.calls.map(c => (c.opts && c.opts.method === 'POST'
         assert(state.calls.length === 0, 'desligado não agenda');
     }
 
+    // ---- Boosts do Gift Center (v3.101.0) ----
+    const posts = (state) => state.calls.filter(c => c.opts && c.opts.method === 'POST').map(c => c.url);
+    // 10) classificação do presente pelo rótulo e pelo ícone
+    {
+        const { api } = loadGiftModule({}, { api: fakeApi({}, []) });
+        const k = (label, icon) => api.boostGiftKey({ label, icon: icon || 'x' });
+        assert(k('XP Boost 1h') === 'xp' && k('XP Boost Pokémon 6h') === 'pokexp' && k('XP Boost (Pokémon)') === 'pokexp', 'xp/pokexp pelo rótulo');
+        assert(k('Loot Boost 1h') === 'loot' && k('Capture Boost 24h') === 'capture' && k('Shiny Secret Lure 1h') === 'shinycharm', 'loot/capture/lure pelo rótulo');
+        assert(k('Presente', '/assets/diamondstore/boost.png') === 'pokexp' && k('Presente', 'exp.png') === 'xp', 'pelo ícone');
+        assert(k('Rare Candy') === null && k('Borage Flower', 'shinysecretlure.png') === null && k('Exp Share') === null, 'não é boost');
+    }
+    // 11) sem boost ativo do tipo marcado: entrega UM (o de menos horas), só dos tipos marcados; ativo/pausado não mexe
+    {
+        const center = [
+            { id: 'x6', label: 'XP Boost 6h', icon: 'exp.png', grantedBy: 'Passe' },
+            { id: 'x1', label: 'XP Boost 1h', icon: 'exp.png', grantedBy: 'Daily Gift' },
+            { id: 'l1', label: 'Loot Boost 1h', icon: 'loot.png', grantedBy: 'admin' },
+            { id: 'c1', label: 'Capture Boost 1h', icon: 'catch.png', grantedBy: 'admin' },
+            { id: 'p1', label: 'XP Boost Pokémon 1h', icon: 'boost.png', grantedBy: 'admin' },
+            { id: 'rc', label: 'Rare Candy', icon: 'x', grantedBy: 'admin' },
+        ];
+        const { api, state, clock } = loadGiftModule({ boostEnabled: true, boostKeys: ['xp', 'loot', 'pokexp'] }, { api: fakeApi({}, center) });
+        api.boostTick();
+        assert(state.sent.length === 1 && state.sent[0].type === 'boosts-refresh', 'tique pede os boosts');
+        // loot ativo, pokexp pausado com tempo, xp sem boost
+        await api.boostOnFrame({ type: 'boosts', boosts: [{ key: 'loot', pct: 40, until: clock.now + 30 * MIN }, { key: 'pokexp', pct: 50, until: 0, frozen: true, remainingMs: 10 * MIN }, { key: 'discord', pct: 5, live: true }] });
+        assert(JSON.stringify(posts(state)) === JSON.stringify(['/api/game/gifts/x1/claim']), 'entregou só o XP de 1h: ' + posts(state).join(' | '));
+        assert(center.length === 5 && center.some(g => g.id === 'x6') && center.some(g => g.id === 'c1'), 'o resto ficou no correio');
+        assert(state.logs.some(l => l[0] === 'boost-resgate' && l[1].tipo === 'xp' && l[1].restamDoTipo === 1), 'log do resgate');
+        assert(state.logs.some(l => l[0] === 'boosts-campos') && state.logs.some(l => l[0] === 'boost-correio'), 'logs dos formatos');
+        // frame seguinte ainda sem o xp (o servidor demora): dentro dos 2 min NÃO entrega outro
+        clock.now += 30 * 1000;
+        await api.boostOnFrame({ type: 'boosts', boosts: [{ key: 'loot', pct: 40, until: clock.now + 29 * MIN }, { key: 'pokexp', pct: 50, until: 0, frozen: true, remainingMs: 10 * MIN }] });
+        assert(posts(state).length === 1, 'não entrega dois seguidos do mesmo tipo');
+        // xp ativo: nada; depois acabou (xp e loot): entrega o de 6h e o loot
+        clock.now += 60 * 1000;
+        await api.boostOnFrame({ type: 'boosts', boosts: [{ key: 'xp', pct: 50, until: clock.now + 58 * MIN }, { key: 'loot', pct: 40, until: clock.now + 28 * MIN }, { key: 'pokexp', pct: 50, until: clock.now + 9 * MIN }] });
+        assert(posts(state).length === 1 && /XP Boost: ativo, 58 min \(1 no correio\)/.test(api.boostStatus()), 'status: ' + api.boostStatus());
+        clock.now += 61 * MIN;
+        await api.boostOnFrame({ type: 'boosts', boosts: [] });
+        assert(JSON.stringify(posts(state).slice(1)) === JSON.stringify(['/api/game/gifts/x6/claim', '/api/game/gifts/p1/claim', '/api/game/gifts/l1/claim']), 'acabaram: entrega um de cada tipo marcado: ' + posts(state).join(' | '));
+        assert(center.map(g => g.id).join(',') === 'c1,rc', 'capture (desmarcado) e o Rare Candy nunca saem: ' + center.map(g => g.id).join(','));
+    }
+    // 12) fora de hunt não pede nem entrega; correio sem o tipo é relido só de 5 em 5 min
+    {
+        const center = [{ id: 'l1', label: 'Loot Boost 1h', icon: 'loot.png', grantedBy: 'admin' }];
+        const { api, state, clock } = loadGiftModule({ boostEnabled: true, boostKeys: ['xp'] }, { api: fakeApi({}, center), inHunt: false });
+        api.boostTick();
+        await api.boostOnFrame({ type: 'boosts', boosts: [] });
+        assert(state.sent.length === 0 && state.calls.length === 0, 'fora de hunt não faz nada');
+        state.inHunt = true;
+        await api.boostOnFrame({ type: 'boosts', boosts: [] });
+        assert(state.calls.length === 1 && posts(state).length === 0, 'leu o correio e não havia XP');
+        clock.now += 2 * MIN; await api.boostOnFrame({ type: 'boosts', boosts: [] });
+        assert(state.calls.length === 1, 'não relê antes de 5 min');
+        center.push({ id: 'x1', label: 'XP Boost 1h', icon: 'exp.png', grantedBy: 'admin' });
+        clock.now += 4 * MIN; await api.boostOnFrame({ type: 'boosts', boosts: [] });
+        assert(posts(state).length === 1 && posts(state)[0] === '/api/game/gifts/x1/claim', 'releu e entregou o XP que chegou');
+    }
+    // 13) entrega que não ativa o tipo (rótulo enganoso): 2 vezes = o tipo para por 6 h, o correio não esvazia
+    {
+        const center = [1, 2, 3, 4].map(i => ({ id: 'f' + i, label: 'XP Boost falso', icon: 'x', grantedBy: 'admin' }));
+        const { api, state, clock } = loadGiftModule({ boostEnabled: true, boostKeys: ['xp'] }, { api: fakeApi({}, center) });
+        for (let i = 0; i < 6; i++) { await api.boostOnFrame({ type: 'boosts', boosts: [] }); clock.now += 3 * MIN; }
+        assert(posts(state).length === 2 && center.length === 2, 'parou depois de 2 entregas sem efeito: ' + posts(state).length);
+        assert(state.logs.filter(l => l[0] === 'boost-nao-ativou').length === 2 && /parado por 6 h/.test(api.boostStatus()), 'status: ' + api.boostStatus());
+    }
+    // 14) com os boosts ligados, o Daily Gift ("tudo") deixa no correio os boosts dos tipos marcados
+    {
+        const s = { nextDay: 3, canClaim: false, claimedToday: true };
+        const center = [{ id: 'x1', label: 'XP Boost 1h', icon: 'exp.png', grantedBy: 'admin' }, { id: 'l1', label: 'Loot Boost 1h', icon: 'loot.png', grantedBy: 'admin' }, { id: 'rc', label: 'Rare Candy', icon: 'x', grantedBy: 'admin' }];
+        const { api, state } = loadGiftModule({ giftEnabled: true, giftCenterMode: 'all', boostEnabled: true, boostKeys: ['xp'] }, { api: fakeApi(s, center) });
+        await api.giftTick();
+        assert(center.length === 1 && center[0].id === 'x1', 'o XP Boost ficou para o módulo dos boosts: ' + center.map(g => g.id).join(','));
+        assert(state.logs.some(l => l[0] === 'gift-center' && l[1].guardadoParaBoost), 'log do que ficou guardado');
+    }
+    // 15) desligado ou sem tipo marcado: nada
+    {
+        const { api, state } = loadGiftModule({ boostEnabled: true, boostKeys: [] }, { api: fakeApi({}, []) });
+        api.boostTick(); await api.boostOnFrame({ type: 'boosts', boosts: [] });
+        assert(state.sent.length === 0 && state.calls.length === 0 && api.boostStatus() === 'nenhum boost marcado', 'sem tipo marcado');
+        const off = loadGiftModule({ boostEnabled: false }, { api: fakeApi({}, []) });
+        off.api.boostTick(); await off.api.boostOnFrame({ type: 'boosts', boosts: [] });
+        assert(off.state.sent.length === 0 && off.state.calls.length === 0 && off.api.boostStatus() === 'desligado', 'desligado');
+    }
+
     console.log('gift.test.js: OK');
 })().catch(e => { console.error(e); process.exit(1); });
