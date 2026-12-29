@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.101.0
+// @version      3.101.1
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.101.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.101.1';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -118,7 +118,7 @@
         dailyAuto: false,       // v3.16.0: fazer a daily sozinho (escolhe missão e Pokémon do time, vai e volta)
         giftEnabled: false,     // v3.24.0 Daily Gift: resgatar o presente do dia (calendário de 28 dias) sozinho
         boostEnabled: false,    // v3.101.0 Boosts do Gift Center: entregar um boost do correio quando o tipo marcado não está ativo
-        boostKeys: ['xp', 'pokexp', 'loot', 'capture'], // ...tipos marcados (xp, pokexp, loot, capture, shinycharm)
+        boostKeys: ['xp', 'pokexp'], // ...tipos marcados; padrão só os dois de XP (v3.101.1, pedido do usuário) (xp, pokexp, loot, capture, shinycharm)
         giftCenterMode: 'daily', // ...e no Gift Center (correio): 'daily' = entregar só o do dia | 'all' = tudo que aparecer | '' = não mexer
         passEnabled: true,      // v3.90.0 Passe de Temporada: resgatar sozinho as recompensas grátis dos níveis alcançados (v3.90.1: LIGADO por padrão)
         passDefaultOn: true,    // v3.90.1: marca de migração — config sem ela (salva na v3.90.0 com o padrão desligado) liga o passe uma vez
@@ -4578,7 +4578,7 @@
 
     function boostKeys(d) {
         d = d || cfg;
-        return Array.isArray(d.boostKeys) ? BOOST_KEYS.filter(k => d.boostKeys.includes(k)) : ['xp', 'pokexp', 'loot', 'capture'];
+        return Array.isArray(d.boostKeys) ? BOOST_KEYS.filter(k => d.boostKeys.includes(k)) : ['xp', 'pokexp'];
     }
     function boostOn(d) { d = d || cfg; return Boolean(d.boostEnabled) && boostKeys(d).length > 0; }
     function boostInHunt() { return typeof tripInHunt === 'function' ? Boolean(tripInHunt()) : true; }

@@ -438,7 +438,7 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   o do dia (mesmo `label`) ou tudo; '' = deixa no correio (boosts começam a contar na entrega). Aviso em `alert`;
   logs `gift`, `gift-resgate`, `gift-center`, `gift-erro`. Teste: `node test/gift.test.js` (`loadGiftModule`).
 - Boosts do Gift Center (v3.101.0, aba Treino → Boosts do Gift Center, `cfg.boostEnabled` + `cfg.boostKeys` (xp, pokexp, loot, capture,
-  shinycharm; padrão os 4 primeiros); módulo `// ---- Boosts do Gift Center (v3.101.0)` entre o Daily Gift e o Passe, DENTRO do recorte do
+  shinycharm; padrão SÓ xp e pokexp desde a v3.101.1, pedido do usuário); módulo `// ---- Boosts do Gift Center (v3.101.0)` entre o Daily Gift e o Passe, DENTRO do recorte do
   `loadGiftModule`; pedido do usuário em 29/12/2026: "resgatar os boosts selecionados após acabar o que já tem ou não tiver, no gift
   center"; bundle de 29/12/2026, formatos ainda NÃO vistos no log — `boosts-campos`, `boost-correio`): a tela manda `boosts-refresh` e o
   servidor responde `boosts { boosts[{ key, pct, until, frozen?, remainingMs?, live?, extra? }] }` (chaves da loja: xp, pokexp, loot,
