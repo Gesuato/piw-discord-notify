@@ -445,7 +445,7 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   capture, shinycharm; outras: borage, shinylock, discord, stream, cast, album, completion, raidwin). O presente do correio NÃO traz o
   tipo (`{ id, label, icon, grantedBy }`): `boostGiftKey` classifica pelo rótulo ("XP Boost 1h", "XP Boost Pokémon", "Loot Boost",
   "Capture Boost", "Shiny Secret Lure") e, sem bater, pelo ícone (exp.png, boost.png, loot.png, catch.png, shinysecretlure.png).
-  `boostTick` (1 min, SÓ dentro de hunt, `tripInHunt`) pede o frame; `boostOnFrame` → `boostCheck`: tipo marcado sem boost ativo (ativo,
+  `boostTick` (1 min, SÓ dentro de hunt, `tripInHunt`, ou com o ciclo do Auto Dungeon aberto, `dgBusy`, desde a v3.101.2 — pedido do usuário; frame `boosts` CONFIRMADO no log em 30/12/2026, conta1) pede o frame; `boostOnFrame` → `boostCheck`: tipo marcado sem boost ativo (ativo,
   `frozen` com tempo ou `live` = não mexe) → lê o correio (sem presente do tipo, relê a cada 5 min) e entrega UM, o de menos horas;
   espera 2 min pelo frame antes de outro do mesmo tipo; 2 entregas que não ativaram o tipo = 6 h parado (`boost-nao-ativou`), para não
   esvaziar o correio por classificação errada. Com o módulo ligado o Daily Gift (modos `daily`/`all`) deixa no correio os boosts dos

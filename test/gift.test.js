@@ -256,6 +256,16 @@ const urls = (state) => state.calls.map(c => (c.opts && c.opts.method === 'POST'
         clock.now += 4 * MIN; await api.boostOnFrame({ type: 'boosts', boosts: [] });
         assert(posts(state).length === 1 && posts(state)[0] === '/api/game/gifts/x1/claim', 'releu e entregou o XP que chegou');
     }
+    // 12b) v3.101.2: fora de hunt mas com o ciclo do Auto Dungeon aberto (roda da cidade) também pede e entrega
+    {
+        const center = [{ id: 'p1', label: 'XP Boost Pokémon 1h', icon: 'boost.png', grantedBy: 'admin' }];
+        const { api, state } = loadGiftModule({ boostEnabled: true, boostKeys: ['xp', 'pokexp'] }, { api: fakeApi({}, center), inHunt: false });
+        state.dungeon = true;
+        api.boostTick();
+        assert(state.sent.some(m => m.type === 'boosts-refresh'), 'pede os boosts no ciclo de Dungeon');
+        await api.boostOnFrame({ type: 'boosts', boosts: [{ key: 'xp', pct: 50, until: Date.now() + 4 * 60 * MIN }] });
+        assert(posts(state).length === 1 && posts(state)[0] === '/api/game/gifts/p1/claim', 'entregou o XP Boost Pokémon na Dungeon');
+    }
     // 13) entrega que não ativa o tipo (rótulo enganoso): 2 vezes = o tipo para por 6 h, o correio não esvazia
     {
         const center = [1, 2, 3, 4].map(i => ({ id: 'f' + i, label: 'XP Boost falso', icon: 'x', grantedBy: 'admin' }));

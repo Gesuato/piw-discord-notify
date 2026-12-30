@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.101.1
+// @version      3.101.2
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.101.1';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.101.2';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -4581,7 +4581,11 @@
         return Array.isArray(d.boostKeys) ? BOOST_KEYS.filter(k => d.boostKeys.includes(k)) : ['xp', 'pokexp'];
     }
     function boostOn(d) { d = d || cfg; return Boolean(d.boostEnabled) && boostKeys(d).length > 0; }
-    function boostInHunt() { return typeof tripInHunt === 'function' ? Boolean(tripInHunt()) : true; }
+    // v3.101.2 (pedido do usuário em 29/12/2026): o ciclo do Auto Dungeon roda da cidade e também conta (a XP da corrida usa o boost).
+    function boostInHunt() {
+        if (typeof dgBusy === 'function' && dgBusy()) return true;
+        return typeof tripInHunt === 'function' ? Boolean(tripInHunt()) : true;
+    }
     // Tipo de boost de um presente do correio (null = não é um dos 5 boosts).
     function boostGiftKey(g) {
         const n = normalize(g?.label);
@@ -4711,7 +4715,7 @@
         if (!d.boostEnabled) return 'desligado';
         const keys = boostKeys(d);
         if (!keys.length) return 'nenhum boost marcado';
-        if (!boostFrameAt) return boostInHunt() ? 'boosts ativos ainda não lidos' : 'fora de hunt: só resgata dentro de hunt';
+        if (!boostFrameAt) return boostInHunt() ? 'boosts ativos ainda não lidos' : 'fora de hunt: só resgata dentro de hunt ou no ciclo de Dungeon';
         const now = Date.now();
         const partes = keys.map(k => {
             const e = boostActive && boostActive[k];
@@ -4722,7 +4726,7 @@
             return `${BOOST_NAMES[k]}: sem boost${correio}`;
         });
         if (boostLast) partes.push(`último resgate ${new Date(boostLast.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}: ${boostLast.label}`);
-        if (!boostInHunt()) partes.push('fora de hunt: só resgata dentro de hunt');
+        if (!boostInHunt()) partes.push('fora de hunt: só resgata dentro de hunt ou no ciclo de Dungeon');
         return partes.join(' · ');
     }
     function boostReset() { boostMailAt = 0; boostMail = null; boostMiss = {}; boostErrAt = 0; }

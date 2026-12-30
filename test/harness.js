@@ -715,6 +715,7 @@ function loadGiftModule(cfg, init) {
         cfg,
         sendGame: (m) => { state.sent.push(m); return true; },   // v3.101.0: boosts do Gift Center
         tripInHunt: () => state.inHunt,
+        dgBusy: () => Boolean(state.dungeon),
         gameApi: (url, opts) => { state.calls.push({ url, opts }); return Promise.resolve().then(() => init.api(url, opts)); },
         logEvent: (k, d) => state.logs.push([k, d]),
         postWebhook: (k, p, m) => { state.hooks.push({ kind: k, content: p.content || '', desc: p.embeds?.[0]?.description || '', meta: m }); return Promise.resolve(true); },
