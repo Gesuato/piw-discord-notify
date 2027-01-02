@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.101.2
+// @version      3.101.3
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.101.2';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.101.3';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -9361,6 +9361,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     // v3.28.1: 1x por carga, o 1º Pokémon e o 1º item do depósito inteiros (para saber se `depot.pokes` traz
     // quality/ivTotal, de que o breeding automático vai depender para escolher comida na família).
     let familyFieldsLogged = false;
+    let familyShinySig = null;
     function handleFamily(message) {
         const fam = message.family || null;
         const depot = message.depot || {};
@@ -9369,6 +9370,16 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
             logEvent('familia-campos', { poke: Array.isArray(depot.pokes) ? depot.pokes[0] ?? null : null, item: Array.isArray(depot.items) ? depot.items[0] ?? null : null, chavesFamilia: fam ? Object.keys(fam) : null });
         }
         logEvent('familia', { temFamilia: Boolean(fam), movimentos: fam ? `${fam.movesUsed}/${fam.movesCap}` : null, congelado: Boolean(fam?.frozen), pokesNoDeposito: Array.isArray(depot.pokes) ? depot.pokes.length : null, chaves: fam ? undefined : Object.keys(message || {}) });
+        // v3.101.3: shinys do depósito da família no log (1x por carga e quando a lista muda), para achar pelo disco
+        // o shiny avisado que o guardar levou para lá ("Mandar também shiny para a família").
+        if (Array.isArray(depot.pokes)) {
+            const shinys = depot.pokes.filter(p => p && p.shiny);
+            const assinatura = shinys.map(p => String(p.id)).sort().join(',');
+            if (assinatura !== familyShinySig) {
+                familyShinySig = assinatura;
+                logEvent('familia-shinys', { total: shinys.length, lista: shinys.slice(-40).map(p => `${p.name} lv${p.level ?? '?'} IV${p.ivTotal ?? '?'} Q${p.quality ?? '?'}`) });
+            }
+        }
         catchOnFamily(depot.pokes);
         lastFamily = fam ? { movesUsed: Number(fam.movesUsed) || 0, movesCap: Number(fam.movesCap) || 0, frozen: Boolean(fam.frozen) } : null;
         lastFamilyAt = Date.now();
