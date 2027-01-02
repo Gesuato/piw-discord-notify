@@ -208,6 +208,21 @@ function logs(state, kind) { return state.logs.filter(l => l[0] === kind); }
     });
 }
 
+// v3.101.4: shiny que veio só do nome na fila pending é palpite; o poke-delta do capturado decide
+{
+    const { api, state } = loadDetailsModule({ ...CFG });
+    api.setSocket(socket(state));
+    let got = null, real = null;
+    api.withDetails({ name: 'Diglett', shiny: true, shinyGuess: true, level: null }).then(i => { got = i; });
+    api.handlePokeDelta({ type: 'poke-delta', poke: { ...diglett('s1', 100, 1.1), shiny: false } });
+    api.withDetails({ name: 'Diglett', shiny: true, shinyGuess: false, level: null }).then(i => { real = i; });
+    api.handlePokeDelta({ type: 'poke-delta', poke: { ...diglett('s2', 100, 1.1), shiny: false } });
+    return_after_tick(() => {
+        assert(got && got.shiny === false && got.shinyGuess === false && got.shinyFixed === true, 'palpite corrigido pelo delta: ' + JSON.stringify(got));
+        assert(real && real.shiny === true, 'shiny dito pelo catch-result não é mexido: ' + JSON.stringify(real));
+    });
+}
+
 (async function run() {
     while (pending.length) { await Promise.resolve(); const fn = pending.shift(); fn(); }
     console.log('details.test.js: ok');

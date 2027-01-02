@@ -1115,6 +1115,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
      passava para não perder um raro). Não voltar a passar sem pedido. `cooldownSeconds` (painel) é o intervalo mínimo entre
   avisos do mesmo Pokémon; padrão 0 = avisar todas. Configs anteriores a `cfgVersion: 2` tinham 30s
   fixos e são migradas para 0 no `loadCfg()`.
+- Shiny do aviso (v3.101.4; conta4, 01/01/2027: 3 avisos de shiny e nenhum shiny no box nem na família): o `catch-result` do
+  Auto-Catch pode vir sem `shiny` e sem `pendingId`; aí o shiny vinha da fila `pending` PELO NOME, e um shiny da espécie parado
+  na fila marcava toda captura comum dela. Agora isso é palpite (`info.shinyGuess`): o `poke-delta` do capturado decide
+  (`applyPokeDetails`), e sem delta não é shiny (log `shiny-palpite-errado`). `shiny` explícito ou casado por `pendingId` não muda.
+  Log `familia-shinys { total, lista }` (v3.101.3) = shinys do depósito da família, 1x por carga e quando muda.
 - Comparações de nome sempre via `normalize()` (minúsculas, sem acento).
 - Exportar/Importar (v3.20.1): o PokeGrid LIBERA a escrita na área de transferência (`clipboard-sanitized-write` no
   `main.js`) e NEGA a leitura: Exportar copia, mas o Importar só funciona com Ctrl+V na caixa. Exportar leva o que está

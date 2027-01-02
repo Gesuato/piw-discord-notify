@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.101.3
+// @version      3.101.4
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.101.3';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.101.4';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -340,9 +340,15 @@
         const fromPending =
             (message.pendingId != null && pendingById.get(String(message.pendingId))) ||
             pendingByName.get(normalize(name)) || null;
+        // v3.101.4: o shiny só vale pelo nome (sem `shiny` no catch-result e sem pendingId, caso do Auto-Catch) como PALPITE:
+        // com um shiny da espécie parado na fila `pending`, toda captura comum da mesma espécie saía como shiny (conta4,
+        // 01/01/2027: 3 avisos de shiny e nenhum shiny na conta nem na família). Quem decide o palpite é o `poke-delta`.
+        const byId = message.pendingId != null ? pendingById.get(String(message.pendingId)) : null;
+        const shinyKnown = typeof message.shiny === 'boolean' || Boolean(byId);
         return {
             name,
             shiny: Boolean(message.shiny || fromPending?.shiny),
+            shinyGuess: !shinyKnown && Boolean(fromPending?.shiny),
             level: message.level ?? fromPending?.level ?? null,
             ball: message.ballName || null,
             auto: message.auto === true,
@@ -439,6 +445,7 @@
         if (num(p.quality) != null) info.quality = p.quality;
         if (num(p.level) != null && info.level == null) info.level = p.level;
         if (p.id != null) { entry.pokeId = String(p.id); info.pokeId = entry.pokeId; }
+        if (info.shinyGuess && typeof p.shiny === 'boolean') { info.shiny = p.shiny; info.shinyGuess = false; info.shinyFixed = true; }
         return info.ivTotal != null || info.quality != null;
     }
 
@@ -14350,7 +14357,15 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
 
         // Raridade/poder só chegam no poke-delta: decide depois dos detalhes.
         withDetails(info).then(full => {
-            const q = isShinyPass ? { ok: true, motivo: 'shiny' } : passesQualityFilter(full);
+            // v3.101.4: shiny que era só palpite pelo nome e o poke-delta não confirmou (ou nem chegou) não é shiny
+            if (full.shinyGuess) { full.shiny = false; full.shinyGuess = false; full.shinyFixed = true; }
+            const shinyPass = cfg.notifyShiny && full.shiny;
+            if (full.shinyFixed && !full.shiny) logEvent('shiny-palpite-errado', { name: full.name, motivo: 'shiny da espécie na fila pending; o capturado não é shiny' });
+            if (!passesName && !shinyPass) {
+                logEvent('decisao', { name: full.name, shiny: false, notificar: false, motivo: 'fora da lista' });
+                return;
+            }
+            const q = shinyPass ? { ok: true, motivo: 'shiny' } : passesQualityFilter(full);
             logEvent('decisao', { name: full.name, shiny: full.shiny, level: full.level, quality: full.quality ?? null, ivTotal: full.ivTotal ?? null, notificar: q.ok, motivo: q.motivo });
             if (q.ok) keepNotified(full).then(() => sendDiscordNotification(full, false));
         });
