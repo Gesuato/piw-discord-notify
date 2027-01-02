@@ -153,6 +153,9 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   v3.103.0 (usuário em 02/01/2027: "tudo Diamantes 12000000 gold"): diamante vale como item da lista (`marketIsDiamondName` →
   `marketResolve` devolve `{ kind:'diamonds', refId:null }`; anúncio `kind:'diamonds'` em GOLD, `buy-stack` com o refId do anúncio;
   linha em diamantes = erro "só se compra com gold"). Caso 16 do `test/market.test.js`.
+  v3.103.1 (usuário em 02/01/2027, compra de 8 tokens em diamantes sem saber de qual linha veio: "precisamos trackear de onde veio as
+  coisas"): a linha do pedido (`marketLineText(e)`) vai em `mercado-compra { linha }`, nas "Últimas compras" (`h.linha`, registro que
+  dura: o log de 200 eventos perde a compra em ~1 h) e no aviso ("↳ pedido da lista: …"); Salvar com a lista mudada = log `mercado-lista`.
   v3.69.0 **Revenda em ciclo** (pedido do usuário em 04/12/2026: "compro Boss Token por 1 diamante, vendo por 109.999.999 gold, compro
   diamante a ~7.000.000 gold e compro mais token, em loop"): bloco "🔁 Revenda em ciclo" da aba Mercado, `cfg.marketFlipEnabled`/
   `marketFlipItem`/`marketFlipBuyMax` (diamonds por unidade)/`marketFlipSellPrice` (gold por unidade)/`marketFlipDiamondMax` (gold por

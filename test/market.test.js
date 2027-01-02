@@ -397,6 +397,10 @@ const base = () => ({ marketEnabled: true, marketEveryMin: 3, marketKeepGold: 0,
         await api.marketScan('teste');
         assert(posts.length === 4 && posts[3].quantity === 50 && cfg.marketList[0].got === 66, 'leitura seguinte segue comprando: ' + JSON.stringify(posts.slice(2)));
         assert(state.logs.some(l => l[0] === 'mercado-compra' && /sem limite/.test(l[1].total)), 'log diz sem limite');
+        // v3.103.1: a linha do pedido que gerou a compra fica no log, nas últimas compras e no aviso
+        assert(state.logs.some(l => l[0] === 'mercado-compra' && l[1].linha === 'tudo Rare Candy 500 gold'), 'log traz a linha do pedido');
+        assert(api.marketHistory()[0].linha === 'tudo Rare Candy 500 gold', 'últimas compras trazem a linha: ' + JSON.stringify(api.marketHistory()[0]));
+        assert(/pedido da lista: "tudo Rare Candy 500 gold"/.test(state.hooks[0].desc), 'aviso traz a linha: ' + state.hooks[0].desc);
         // saldo desconhecido: não compra
         const cfg2 = Object.assign(base(), { marketList: [{ item: 'Rare Candy', qty: 0, all: true, max: 500, cur: 'GOLD', got: 0 }] });
         const m2 = loadMarketModule(cfg2, { items: ITEMS, api: (url) => { if (url.startsWith('/api/game/market?')) return { listings, mine: [] }; if (url === '/api/game/shop') throw new Error('fora'); return { ok: true }; } });
