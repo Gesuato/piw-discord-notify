@@ -404,5 +404,25 @@ const base = () => ({ marketEnabled: true, marketEveryMin: 3, marketKeepGold: 0,
         assert(cfg2.marketList[0].got === 0 && m2.api.marketLast.ofertas['rare candy|GOLD|500|tudo'].semSaldo === true, 'sem saldo lido não compra: ' + JSON.stringify(m2.api.marketLast.ofertas));
     }
 
+    // 16) v3.103.0: "tudo Diamantes 12m gold" compra anúncio kind 'diamonds' em gold com o refId do anúncio; em diamantes é erro
+    {
+        const cfg = Object.assign(base(), { marketList: [{ item: 'Diamantes', qty: 0, all: true, max: 12000000, cur: 'GOLD', got: 0 }] });
+        let gold = 30000000;
+        const listings = [{ id: 'D1', kind: 'diamonds', refId: 0, name: 'Diamonds', price: 7000000, currency: 'GOLD', quantity: 3 }, { id: 'D2', kind: 'diamonds', refId: 0, name: 'Diamonds', price: 13000000, currency: 'GOLD', quantity: 3 }, { id: 'X', kind: 'item', refId: 300, name: 'Rare Candy', price: 1, currency: 'GOLD', quantity: 3 }];
+        const posts = [];
+        const { api } = loadMarketModule(cfg, { items: ITEMS, api: (url, opts) => {
+            if (url.startsWith('/api/game/market?')) return { listings, mine: [] };
+            if (url === '/api/game/shop') return { gold };
+            if (url === '/api/game/market/action') { const b = JSON.parse(opts.body); posts.push(b); gold -= b.quantity * b.price; return { ok: true, bought: b.quantity }; }
+            return {};
+        } });
+        await api.marketScan('teste');
+        assert(posts.length === 1 && posts[0].kind === 'diamonds' && posts[0].refId === 0 && posts[0].quantity === 3 && posts[0].price === 7000000 && posts[0].currency === 'GOLD', 'compra diamante dentro do preço: ' + JSON.stringify(posts));
+        assert(cfg.marketList[0].got === 3 && !api.marketKeepsItem(0), 'contou e não vira item protegido');
+        cfg.marketList = [{ item: 'diamantes', qty: 5, max: 10, cur: 'DIAMONDS', got: 0 }];
+        await api.marketScan('teste');
+        assert(posts.length === 1 && /só se compra com gold/.test(api.marketLast.ofertas['diamantes|DIAMONDS|10'].erro), 'diamante em diamantes é erro');
+    }
+
     console.log('market.test.js OK');
 })().catch(e => { console.error(e); process.exit(1); });

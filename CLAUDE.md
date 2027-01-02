@@ -150,6 +150,9 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   chave `…|tudo`): nunca conclui (`marketEntryDone` falso), compra todo anúncio até o preço a cada leitura (ainda 6 compras por leitura);
   o único freio é a reserva — pedido sem limite em gold lê `GET /api/game/shop` antes e NÃO compra com saldo desconhecido
   (`ofertas[key].semSaldo`). O Fast Buy ignora `all` do `parseMarketLine` (tem o `tudo` dele). Caso 15 do `test/market.test.js`.
+  v3.103.0 (usuário em 02/01/2027: "tudo Diamantes 12000000 gold"): diamante vale como item da lista (`marketIsDiamondName` →
+  `marketResolve` devolve `{ kind:'diamonds', refId:null }`; anúncio `kind:'diamonds'` em GOLD, `buy-stack` com o refId do anúncio;
+  linha em diamantes = erro "só se compra com gold"). Caso 16 do `test/market.test.js`.
   v3.69.0 **Revenda em ciclo** (pedido do usuário em 04/12/2026: "compro Boss Token por 1 diamante, vendo por 109.999.999 gold, compro
   diamante a ~7.000.000 gold e compro mais token, em loop"): bloco "🔁 Revenda em ciclo" da aba Mercado, `cfg.marketFlipEnabled`/
   `marketFlipItem`/`marketFlipBuyMax` (diamonds por unidade)/`marketFlipSellPrice` (gold por unidade)/`marketFlipDiamondMax` (gold por

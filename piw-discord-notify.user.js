@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.102.0
+// @version      3.103.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.102.0';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.103.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -1724,9 +1724,13 @@
     // v3.53.4: "_" e "-" valem como espaço (o usuário escreve "bronze_boss_token" como nos outros campos do painel), e o nome
     // também é procurado no `catalog` que o mercado devolve: o items.json público NÃO tem, por exemplo, o Bronze Boss Token (70000).
     function marketNameKey(name) { return normalize(String(name || '').replace(/[_-]+/g, ' ')).replace(/\s+/g, ' ').trim(); }
+    // v3.103.0 (pedido do usuário em 02/01/2027: "tudo Diamantes 12000000 gold"): diamante também entra na lista de pedidos.
+    // Anúncio `kind:'diamonds'` em GOLD, com o refId do próprio anúncio (0 no log de 14/12/2026), como no Fast Buy e na revenda.
+    function marketIsDiamondName(name) { return /^(diamonds?|diamantes?|💎)$/.test(marketNameKey(name)); }
     function marketResolve(e) {
         const n = marketNameKey(e?.item);
         if (!n) return null;
+        if (marketIsDiamondName(n)) return { kind: 'diamonds', refId: null, name: 'Diamond' };
         if (typeof itemsCatalog !== 'undefined' && itemsCatalog) for (const [id, it] of itemsCatalog) if (marketNameKey(it?.name) === n) return { kind: 'item', refId: Number(id), name: it.name };
         if (typeof BALL_NAMES !== 'undefined' && BALL_NAMES) for (const [id, name] of Object.entries(BALL_NAMES)) if (marketNameKey(name) === n) return { kind: 'ball', refId: Number(id), name };
         if (marketCatalog) for (const c of marketCatalog) if (marketNameKey(c?.name) === n) return { kind: c.kind, refId: Number(c.refId), name: c.name };
@@ -1895,12 +1899,14 @@
             for (const e of pend) {
                 const r = marketResolve(e), key = marketKey(e), cur = marketCur(e);
                 if (!r) { ofertas[key] = { erro: 'nome não existe no catálogo do jogo nem no do mercado (confira o nome)' }; continue; }
+                const dia = r.kind === 'diamonds';
+                if (dia && cur !== 'GOLD') { ofertas[key] = { erro: 'diamante só se compra com gold (troque a moeda da linha)' }; continue; }
                 const cands = listings
-                    .filter(l => l && l.kind === r.kind && Number(l.refId) === r.refId && String(l.currency || 'GOLD').toUpperCase() === cur && Number(l.price) > 0)
+                    .filter(l => l && l.kind === r.kind && (dia || Number(l.refId) === r.refId) && String(l.currency || 'GOLD').toUpperCase() === cur && Number(l.price) > 0)
                     .map(l => {
                         const ids = Array.isArray(l.ids) && l.ids.length ? l.ids : [l.id];
                         const minha = ids.reduce((a, id) => a + (mine.get(String(id)) || 0), 0);
-                        return { ids, price: Math.floor(Number(l.price)), buyable: Math.max(0, Math.floor(Number(l.quantity) || 0) - minha) };
+                        return { ids, refId: Number(l.refId) || 0, price: Math.floor(Number(l.price)), buyable: Math.max(0, Math.floor(Number(l.quantity) || 0) - minha) };
                     })
                     .filter(c => c.buyable > 0)
                     .sort((a, b) => a.price - b.price);
@@ -1916,7 +1922,7 @@
                     if (saldo != null) want = Math.min(want, Math.max(0, Math.floor((saldo - marketKeep(cur)) / c.price)));
                     if (want <= 0) { ofertas[key].semGold = true; break; }   // `semGold` = sem saldo na moeda do pedido (gold ou diamonds)
                     buys++;
-                    const body = { action: 'buy-stack', kind: r.kind, refId: r.refId, price: c.price, currency: cur, quantity: want, ids: c.ids };
+                    const body = { action: 'buy-stack', kind: r.kind, refId: dia ? c.refId : r.refId, price: c.price, currency: cur, quantity: want, ids: c.ids };
                     let resp;
                     try { resp = await gameApi(MARKET_ACTION_URL, { method: 'POST', body: JSON.stringify(body) }); }
                     catch (err) {
@@ -1931,6 +1937,7 @@
                     if (resp && resp.gold != null) marketNoteGold(resp.gold);
                     if (resp && resp.diamonds != null) marketNoteDiamonds(resp.diamonds);
                     if (got > 0 && (resp == null || (cur === 'DIAMONDS' ? resp.diamonds : resp.gold) == null)) marketSpend(cur, got * c.price);
+                    if (got > 0 && dia && (resp == null || resp.diamonds == null) && marketDiamonds != null) marketDiamonds += got;   // diamond comprado entra no saldo
                     e.got = marketGot(e) + got;
                     if (got > 0 && r.kind === 'item') marketFamilyNoteBought();   // v3.59.0: a próxima viagem leva para a família
                     logEvent('mercado-compra', { item: r.name, kind: r.kind, refId: r.refId, moeda: marketCurName(cur), preco: c.price, pedido: want, comprado: got, total: `${marketGot(e)}/${marketAll(e) ? 'sem limite' : marketQty(e)}`, anuncios: c.ids.length, gold: marketGold, diamonds: marketDiamonds, motivo, resposta: marketRespSummary(resp) });
@@ -15652,7 +15659,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <div class="dn-actions">
                             <button type="button" class="dn-btn dn-btn--ghost dn-btn--sm" id="pg-dn-market-hist-clear" title="Apaga a lista de últimas compras deste painel (o log do script continua).">Limpar últimas compras</button>
                         </div>
-                        <p class="dn-help">Uma linha por pedido: <b>quantidade item preço gold</b> ou <b>quantidade item preço diamantes</b> (ex.: <b>1 Poke Ball 300 gold</b>, <b>5 Rare Candy 40 diamantes</b>). No lugar da quantidade, <b>tudo</b> = sem limite: compra SEMPRE que houver anúncio até o preço, enquanto sobrar saldo acima da reserva (ex.: <b>tudo Bronze Boss Token 8m gold</b>). A moeda no fim é obrigatória; o preço é por unidade (<b>5.000</b>, <b>5k</b> e <b>1,5m</b> valem) e o nome é o do jogo (ex.: Rare Candy, Ultra Ball). O intervalo é sorteado entre os dois valores a cada leitura (máximo 0 = fixo). A cada leitura o script compra o anúncio mais barato dentro do preço, na moeda do pedido (nunca o próprio anúncio), até fechar a quantidade; o comprado fica salvo e sobrevive à recarga. Não precisa de viagem: o jogo deixa comprar no Mercado Global durante a hunt (só VIP). Os itens da lista ficam fora da venda de drops e do guardar na cidade. Avisos no canal de Alertas.</p>
+                        <p class="dn-help">Uma linha por pedido: <b>quantidade item preço gold</b> ou <b>quantidade item preço diamantes</b> (ex.: <b>1 Poke Ball 300 gold</b>, <b>5 Rare Candy 40 diamantes</b>). No lugar da quantidade, <b>tudo</b> = sem limite: compra SEMPRE que houver anúncio até o preço, enquanto sobrar saldo acima da reserva (ex.: <b>tudo Bronze Boss Token 8m gold</b>). <b>Diamantes</b> também valem como item, sempre em gold (ex.: <b>tudo Diamantes 7m gold</b>). A moeda no fim é obrigatória; o preço é por unidade (<b>5.000</b>, <b>5k</b> e <b>1,5m</b> valem) e o nome é o do jogo (ex.: Rare Candy, Ultra Ball). O intervalo é sorteado entre os dois valores a cada leitura (máximo 0 = fixo). A cada leitura o script compra o anúncio mais barato dentro do preço, na moeda do pedido (nunca o próprio anúncio), até fechar a quantidade; o comprado fica salvo e sobrevive à recarga. Não precisa de viagem: o jogo deixa comprar no Mercado Global durante a hunt (só VIP). Os itens da lista ficam fora da venda de drops e do guardar na cidade. Avisos no canal de Alertas.</p>
                     </div>
                     <div class="dn-section">
                         <h3>💰 Minhas vendas <span class="spacer"></span><label class="dn-toggle"><input id="pg-dn-market-sold" type="checkbox"><span class="sw"></span>Avisar</label></h3>
