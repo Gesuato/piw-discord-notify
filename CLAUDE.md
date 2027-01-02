@@ -799,7 +799,7 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   Tudo REST: `GET /api/dungeon` (estado, `keys{ itemId }`, `activeRunId`, `last`) e `POST /api/dungeon/action` (Solo = `create { dungeonKey, tab,
   difficulty, mode:'solo' }` + `start`; com equipe aberta, `update` + `start`; baú `chest { runId, index:0 }` na hora). A corrida é resolvida no
   servidor e o mapa `dungeon_*` é "cidade" para a tela (sem enter-hunt), então o CICLO roda da cidade: `dgTick` (20 s) → chave usável na mochila
-  (ordem Crystal → Golden → Silver → Bronze, só as marcadas; nível do treinador ≥ mínimo da região) → `dgStartFlow` (leave-hunt +
+  (ordem Bronze → Silver → Golden → Crystal desde a v3.101.5, pedido do usuário em 01/01/2027: acabar as Bronze antes das Silver etc.; até a v3.101.4 era o inverso; só as marcadas; nível do treinador ≥ mínimo da região) → `dgStartFlow` (leave-hunt +
   `nudgeClientToCity`, `joy-heal`, create+start) → espera `activeRunId` sumir → conta o `last` (`dgOnRunEnd`, só corridas que o ciclo começou) →
   próxima. Mochila sem chave: `dgFamilyKeys` (family-get se velho) e `dgFetchFromFamily` tira TODAS as chaves dos tipos marcados (1 movimento por
   tipo, `familyItemWithdraw`) — fora do ciclo a família é conferida no máx. a cada 30 min. Nada em lugar nenhum: `dgFinish` cura e

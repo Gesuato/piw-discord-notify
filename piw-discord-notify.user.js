@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.101.4
+// @version      3.101.5
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.101.4';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.101.5';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -145,7 +145,7 @@
         raidFamilyPokes: [],    // ...os escolhidos [{ id, name, level, iv, q }] (o líder da conta continua líder; cabem 5, menos o inicial)
         raidQueuePos: 1,        // ...posição desta conta na fila (1 = pega primeiro quando os Pokémon voltam ao depósito)
         dungeonEnabled: false,  // v3.68.0 Dungeons: corridas Solo seguidas enquanto houver chave dos tipos marcados, depois volta para a hunt
-        dungeonKeys: { bronze: true, silver: false, golden: false, crystal: false },   // ...quais chaves gastar (ordem: Crystal → Golden → Silver → Bronze)
+        dungeonKeys: { bronze: true, silver: false, golden: false, crystal: false },   // ...quais chaves gastar (ordem: Bronze → Silver → Golden → Crystal, v3.101.5)
         dungeonPick: { bronze: 'fogo', silver: 'dz_drapion', golden: 'dz_shiny_sylveon', crystal: 'dz_natal' },   // ...dungeon de cada categoria
         dungeonTab: 'kanto',    // ...região: kanto | outland | orre | nightmare | auto (a mais alta que o nível do treinador abre)
         dungeonFromFamily: true, // ...sem chave na mochila: traz as dos tipos marcados do Depot comum (v3.68.1: chave é item pessoal) e da família
@@ -10509,7 +10509,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: 0xfee75c }],
     const DG_DEPOT_URL = '/api/game/depot';            // v3.68.1: Depot comum (pessoal) — onde as chaves guardadas ficam
     const DG_DEPOT_MOVE_URL = '/api/game/depot/move';
     const DG_KEY_ITEM = { bronze: 21287, silver: 21288, golden: 21289, crystal: 25675 };   // `cs` do bundle
-    const DG_CATS = ['crystal', 'golden', 'silver', 'bronze'];                             // ordem de gasto
+    const DG_CATS = ['bronze', 'silver', 'golden', 'crystal'];                             // ordem de gasto (v3.101.5, pedido do usuário em 01/01/2027: acabar as Bronze, depois Silver etc.; até a v3.101.4 era o inverso)
     const DG_CAT_LABEL = { bronze: 'Bronze', silver: 'Silver', golden: 'Golden', crystal: 'Crystal' };
     const DG_LIST = {   // `d3` do bundle: [dungeonKey, nome]
         bronze: [['fogo', 'Shiny Ponyta'], ['dz_mightyena', 'Mightyena'], ['dz_hippowdon', 'Hippowdon']],
@@ -15738,7 +15738,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <label class="dn-toggle"><input id="pg-dn-dg-family" type="checkbox"><span class="sw"></span>Sem chave na mochila, buscar no Depot e na família <span class="dn-hint">(traz todas as chaves dos tipos marcados; a chave é item pessoal: o jogo não deixa pôr na família, ela fica no Depot)</span></label>
                         <label class="dn-toggle"><input id="pg-dn-dg-return" type="checkbox"><span class="sw"></span>Voltar para a hunt quando acabarem as chaves ou bater o limite/nível <span class="dn-hint">(a hunt de onde saiu; senão a hunt padrão da Parada na cidade)</span></label>
                         <label class="dn-toggle"><input id="pg-dn-dg-alert-run" type="checkbox"><span class="sw"></span>Avisar no canal de Alertas a cada corrida <span class="dn-hint">(resultado e baú; o fim do ciclo sempre avisa)</span></label>
-                        <p class="dn-help">Gasta primeiro as chaves mais raras: Crystal → Golden → Silver → Bronze (os baús das Bronze dão Silver e os das Silver dão Golden). A conta sai da hunt, cura na Joy e faz as corridas seguidas a partir da cidade; a corrida é resolvida pelo servidor e a tela só mostra o replay. Na vitória o script abre o 1º baú na hora. Sem chave na mochila, traz as guardadas no Depot (e na família, se houver) com a opção ligada e continua. Quando não sobra chave nenhuma (ou o ciclo chega ao limite de chaves, ou o líder ao nível escolhido), cura e volta para a hunt; com limite, as chaves que sobraram ficam na mochila para o próximo ciclo, que começa pelo "Jogar agora" ou sozinho depois do intervalo escolhido. Enquanto o ciclo dura, viagem à cidade, parada na cidade, recarga, rotas e troca de líder esperam; a Invasão Rocket e a Raid entram entre uma corrida e outra. Dupla/Trio ficam com você (o script só joga Solo). As chaves ficam fora da venda e do guardar enquanto o módulo está ligado.</p>
+                        <p class="dn-help">Gasta primeiro as chaves mais comuns: Bronze → Silver → Golden → Crystal, acabando todas de um tipo antes do próximo (os baús das Bronze dão Silver e os das Silver dão Golden). A conta sai da hunt, cura na Joy e faz as corridas seguidas a partir da cidade; a corrida é resolvida pelo servidor e a tela só mostra o replay. Na vitória o script abre o 1º baú na hora. Sem chave na mochila, traz as guardadas no Depot (e na família, se houver) com a opção ligada e continua. Quando não sobra chave nenhuma (ou o ciclo chega ao limite de chaves, ou o líder ao nível escolhido), cura e volta para a hunt; com limite, as chaves que sobraram ficam na mochila para o próximo ciclo, que começa pelo "Jogar agora" ou sozinho depois do intervalo escolhido. Enquanto o ciclo dura, viagem à cidade, parada na cidade, recarga, rotas e troca de líder esperam; a Invasão Rocket e a Raid entram entre uma corrida e outra. Dupla/Trio ficam com você (o script só joga Solo). As chaves ficam fora da venda e do guardar enquanto o módulo está ligado.</p>
                         <div class="dn-actions">
                             <button type="button" class="dn-btn dn-btn--primary dn-btn--sm" id="pg-dn-dg-now" title="Confere as chaves (mochila e família) e começa a próxima corrida.">▶ Jogar agora</button>
                             <button type="button" class="dn-btn dn-btn--sm" id="pg-dn-dg-stop" title="Não começa corrida nova (a atual termina) e volta para a hunt.">■ Parar</button>
@@ -16008,8 +16008,8 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 raidFamilyPokes: (raidFamDraft || raidFamList(cfg)).map(x => Object.assign({}, x)),
                 raidQueuePos: Math.max(1, Math.min(8, parseInt($('#pg-dn-raidfam-pos').value, 10) || 1)),
                 dungeonEnabled: $('#pg-dn-dg').checked,
-                dungeonKeys: Object.fromEntries([...DG_CATS].reverse().map(c => [c, $(`#pg-dn-dg-k-${c}`).checked])),
-                dungeonPick: Object.fromEntries([...DG_CATS].reverse().map(c => [c, $(`#pg-dn-dg-p-${c}`).value])),
+                dungeonKeys: Object.fromEntries(DG_CATS.map(c => [c, $(`#pg-dn-dg-k-${c}`).checked])),
+                dungeonPick: Object.fromEntries(DG_CATS.map(c => [c, $(`#pg-dn-dg-p-${c}`).value])),
                 dungeonTab: $('#pg-dn-dg-tab').value,
                 dungeonFromFamily: $('#pg-dn-dg-family').checked,
                 dungeonReturnHunt: $('#pg-dn-dg-return').checked,

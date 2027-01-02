@@ -1,4 +1,4 @@
-// Dungeons (v3.68.0): corridas Solo seguidas enquanto houver chave dos tipos marcados (ordem Crystal → Golden → Silver → Bronze),
+// Dungeons (v3.68.0): corridas Solo seguidas enquanto houver chave dos tipos marcados (ordem Bronze → Silver → Golden → Crystal desde a v3.101.5),
 // baú escolhido na hora, chaves tiradas da família quando a mochila zera e volta para a hunt quando não sobra chave nenhuma.
 // Rodar: node test/dungeon.test.js
 const { loadDungeonModule, assert } = require('./harness');
@@ -59,17 +59,18 @@ const lastCreate = (state) => [...state.calls].reverse().find(c => c.body && (c.
         assert(!api.dgBusy(), '2: livre depois de voltar');
     }
 
-    // 3) ordem de gasto: todas marcadas → Golden antes de Silver antes de Bronze; dungeon escolhida por categoria
+    // 3) ordem de gasto (v3.101.5): todas marcadas → Bronze antes de Silver antes de Golden; dungeon escolhida por categoria
     {
         const { api, state } = loadDungeonModule({ dungeonKeys: { bronze: true, silver: true, golden: true, crystal: true }, dungeonPick: { silver: 'dz_bisharp', golden: 'dz_mega_absol' }, dungeonAlertRun: true },
             { huntSlug: 'rhyhorn', game: { keys: { [BRONZE]: 1, [SILVER]: 1, [GOLDEN]: 1 } } });
         await api.dgTick();
-        assert(lastCreate(state).difficulty === 'golden' && lastCreate(state).dungeonKey === 'dz_mega_absol', '3: Golden primeiro (Mega Absol)');
+        assert(lastCreate(state).difficulty === 'bronze', '3: Bronze primeiro');
         state.endRun('win'); await api.dgTick();
         assert(lastCreate(state).difficulty === 'silver' && lastCreate(state).dungeonKey === 'dz_bisharp', '3: depois Silver (Bisharp)');
-        assert(state.hooks.some(h => h.meta && h.meta.evento === 'dungeon-fim' && /vitória na Mega Absol Dungeon/.test(h.content)), '3: aviso por corrida ligado: ' + JSON.stringify(state.hooks.map(h => h.content)));
         state.endRun('win'); await api.dgTick();
-        assert(lastCreate(state).difficulty === 'bronze', '3: por fim Bronze');
+        assert(lastCreate(state).difficulty === 'golden' && lastCreate(state).dungeonKey === 'dz_mega_absol', '3: por fim Golden (Mega Absol)');
+        state.endRun('win'); await api.dgTick();
+        assert(state.hooks.some(h => h.meta && h.meta.evento === 'dungeon-fim' && /vitória na Mega Absol Dungeon/.test(h.content)), '3: aviso por corrida ligado: ' + JSON.stringify(state.hooks.map(h => h.content)));
     }
 
     // 4) bloqueios: viagem em andamento / espera na cidade / Raid → não começa; liberou → começa
