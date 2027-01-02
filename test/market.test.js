@@ -372,5 +372,37 @@ const base = () => ({ marketEnabled: true, marketEveryMin: 3, marketKeepGold: 0,
         assert(sv3.calls.length === 0 && v3.marketSoldCheck(hist, 't').length === 0, 'desligado');
     }
 
+    // 15) v3.102.0: "tudo item preço moeda" = sem limite de quantidade; nunca conclui; só a reserva segura; sem saldo lido não compra
+    {
+        const e = api15parse('tudo Bronze Boss Token 8m gold');
+        function api15parse(l) { return loadMarketModule(base(), { items: ITEMS }).api.parseMarketLine(l); }
+        assert(e && e.all === true && e.qty === 0 && e.max === 8000000 && e.cur === 'GOLD' && e.item === 'Bronze Boss Token', 'linha tudo: ' + JSON.stringify(e));
+        assert(api15parse('sempre rare candy 5 diamantes').all === true && !api15parse('3 rare candy 5 gold').all, 'sempre vale; número segue com limite');
+        const cfg = Object.assign(base(), { marketKeepGold: 1000, marketList: [{ item: 'Rare Candy', qty: 0, all: true, max: 500, cur: 'GOLD', got: 0 }] });
+        let gold = 6000;
+        const listings = [{ id: 'T1', kind: 'item', refId: 300, name: 'Rare Candy', price: 400, currency: 'GOLD', quantity: 5 }, { id: 'T2', kind: 'item', refId: 300, name: 'Rare Candy', price: 500, currency: 'GOLD', quantity: 50 }, { id: 'T3', kind: 'item', refId: 300, name: 'Rare Candy', price: 501, currency: 'GOLD', quantity: 9 }];
+        const posts = [];
+        const { api, state } = loadMarketModule(cfg, { items: ITEMS, api: (url, opts) => {
+            if (url.startsWith('/api/game/market?')) return { listings, mine: [] };
+            if (url === '/api/game/shop') { if (gold == null) throw new Error('fora'); return { gold }; }
+            if (url === '/api/game/market/action') { const b = JSON.parse(opts.body); posts.push(b); gold -= b.quantity * b.price; return { ok: true, bought: b.quantity }; }
+            return {};
+        } });
+        assert(api.marketList(cfg).length === 1 && api.marketPending(cfg).length === 1 && /^tudo Rare Candy 500 gold$/.test(api.marketLineText(cfg.marketList[0])), 'pedido sem limite vale e volta como texto');
+        await api.marketScan('teste');
+        // 6000 - reserva 1000 = 5000: 5 a 400 (2000) + 6 a 500 (3000); o de 501 fica
+        assert(posts.length === 2 && posts[0].quantity === 5 && posts[0].price === 400 && posts[1].quantity === 6 && posts[1].price === 500, 'compra tudo dentro do preço até a reserva: ' + JSON.stringify(posts));
+        assert(cfg.marketList[0].got === 11 && api.marketPending(cfg).length === 1 && !api.marketEntryDone(cfg.marketList[0]), 'nunca conclui');
+        gold = 100000;
+        await api.marketScan('teste');
+        assert(posts.length === 4 && posts[3].quantity === 50 && cfg.marketList[0].got === 66, 'leitura seguinte segue comprando: ' + JSON.stringify(posts.slice(2)));
+        assert(state.logs.some(l => l[0] === 'mercado-compra' && /sem limite/.test(l[1].total)), 'log diz sem limite');
+        // saldo desconhecido: não compra
+        const cfg2 = Object.assign(base(), { marketList: [{ item: 'Rare Candy', qty: 0, all: true, max: 500, cur: 'GOLD', got: 0 }] });
+        const m2 = loadMarketModule(cfg2, { items: ITEMS, api: (url) => { if (url.startsWith('/api/game/market?')) return { listings, mine: [] }; if (url === '/api/game/shop') throw new Error('fora'); return { ok: true }; } });
+        await m2.api.marketScan('teste');
+        assert(cfg2.marketList[0].got === 0 && m2.api.marketLast.ofertas['rare candy|GOLD|500|tudo'].semSaldo === true, 'sem saldo lido não compra: ' + JSON.stringify(m2.api.marketLast.ofertas));
+    }
+
     console.log('market.test.js OK');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PIW Discord Capture Notify
 // @namespace    piw-discord-notify
-// @version      3.101.5
+// @version      3.102.0
 // @author       Gesuato
 // @description  Notifica um webhook do Discord quando você captura um Pokémon (todos, uma lista ou shinys) no Poke Idle World. Feito para o injetor de scripts do PokeGrid.
 // @match        https://poke.idleworld.online/play
@@ -12,7 +12,7 @@
     'use strict';
 
     const TAG = '[PIW-DiscordNotify]';
-    const VERSION = '3.101.5';        // manter igual ao @version do cabeçalho
+    const VERSION = '3.102.0';        // manter igual ao @version do cabeçalho
     const LS_KEY = 'pgDiscordNotifyCfg';
 
     // ---- Configuração (persistida no localStorage do painel) --------
@@ -1662,20 +1662,28 @@
     // sem "até" ("1 poke ball 300 gold somente"); a MOEDA é obrigatória no fim (sem ela a linha é inválida e o painel diz o formato).
     // "até"/"<="/"@" antes do preço ainda são aceitos (listas salvas antes da v3.53.2), mas o texto salvo sai sem eles.
     function parseMarketLine(line) {
-        const m = String(line || '').trim().match(/^(\d+)\s*[x×]?\s+(.+?)\s+(?:(?:até|ate|<=|<|por|@)\s*)?([\d.,]+\s*[km]?)\s+(gold|diamonds|diamantes|diamante|💎)\s*$/i);
+        // v3.102.0 (pedido do usuário em 02/01/2027: "sempre comprar Bronze Boss Token se o preço for x ou menor, sem limite de
+        // quantidade"): "tudo"/"sempre" no lugar da quantidade = pedido SEM LIMITE (`all: true`, qty 0) — nunca fica "concluído",
+        // compra todo anúncio dentro do preço a cada leitura; só as reservas `marketKeepGold`/`marketKeepDiamonds` seguram.
+        const m = String(line || '').trim().match(/^(\d+\s*[x×]?|tudo|todos|todas|sempre|all|∞)\s+(.+?)\s+(?:(?:até|ate|<=|<|por|@)\s*)?([\d.,]+\s*[km]?)\s+(gold|diamonds|diamantes|diamante|💎)\s*$/i);
         if (!m) return null;
-        const qty = parseInt(m[1], 10), max = marketParsePrice(m[3]);
-        if (!(qty > 0) || !(max > 0)) return null;
-        return { item: m[2].trim(), qty, max, cur: /^gold$/i.test(m[4]) ? 'GOLD' : 'DIAMONDS' };
+        const all = !/^\d/.test(m[1]);
+        const qty = all ? 0 : parseInt(m[1], 10), max = marketParsePrice(m[3]);
+        if ((!all && !(qty > 0)) || !(max > 0)) return null;
+        const e = { item: m[2].trim(), qty, max, cur: /^gold$/i.test(m[4]) ? 'GOLD' : 'DIAMONDS' };
+        if (all) e.all = true;
+        return e;
     }
     function marketCur(e) { return String(e?.cur || 'GOLD').toUpperCase() === 'DIAMONDS' ? 'DIAMONDS' : 'GOLD'; }
     function marketCurName(cur) { return cur === 'DIAMONDS' ? 'diamonds' : 'gold'; }
     function marketQty(e) { return Math.max(0, Math.floor(Number(e?.qty) || 0)); }
+    function marketAll(e) { return Boolean(e && e.all); }   // v3.102.0: pedido sem limite de quantidade
+    function marketQtyText(e) { return marketAll(e) ? 'tudo' : String(marketQty(e)); }
     function marketMax(e) { return Math.max(0, Math.floor(Number(e?.max) || 0)); }
     function marketGot(e) { return Math.max(0, Math.floor(Number(e?.got) || 0)); }
-    function marketKey(e) { return `${normalize(e?.item)}|${marketCur(e)}|${marketMax(e)}`; }
-    function marketEntryDone(e) { return marketGot(e) >= marketQty(e); }
-    function marketLineText(e) { return `${marketQty(e)} ${e.item} ${marketMax(e)} ${marketCur(e) === 'DIAMONDS' ? 'diamantes' : 'gold'}`; }
+    function marketKey(e) { return `${normalize(e?.item)}|${marketCur(e)}|${marketMax(e)}${marketAll(e) ? '|tudo' : ''}`; }
+    function marketEntryDone(e) { return !marketAll(e) && marketGot(e) >= marketQty(e); }
+    function marketLineText(e) { return `${marketQtyText(e)} ${e.item} ${marketMax(e)} ${marketCur(e) === 'DIAMONDS' ? 'diamantes' : 'gold'}`; }
     // Texto do painel -> lista no formato do cfg, conservando o comprado (`got`) dos pedidos que já existiam (mesmo item e preço).
     function parseMarketText(text, antes) {
         const prev = new Map((Array.isArray(antes) ? antes : []).map(e => [marketKey(e), marketGot(e)]));
@@ -1691,7 +1699,7 @@
         }
         return { list, ruins };
     }
-    function marketList(d) { d = d || cfg; return Array.isArray(d.marketList) ? d.marketList.filter(e => e && e.item && marketQty(e) > 0 && marketMax(e) > 0) : []; }
+    function marketList(d) { d = d || cfg; return Array.isArray(d.marketList) ? d.marketList.filter(e => e && e.item && (marketQty(e) > 0 || marketAll(e)) && marketMax(e) > 0) : []; }
     function marketOn(d) { d = d || cfg; return Boolean(d.marketEnabled) && marketList(d).length > 0; }
     function marketPending(d) { return marketList(d).filter(e => !marketEntryDone(e)); }
     // Faixa do intervalo (min..max em minutos; max 0 ou <= min = fixo) e um sorteio dentro dela (como a viagem à cidade).
@@ -1855,6 +1863,10 @@
                 try { const dj = await gameApi(MARKET_DIAMONDS_URL); marketNoteDiamonds(dj?.diamonds); }
                 catch (err) { logEvent('mercado-erro', { fase: 'diamonds', erro: String(err?.message || err) }); }
             }
+            if (pend.some(e => marketAll(e) && marketCur(e) === 'GOLD')) {   // v3.102.0: pedido sem limite em gold: saldo fresco (a reserva é o único freio)
+                try { const sj = await gameApi(MARKET_SHOP_URL); marketNoteGold(sj?.gold); }
+                catch (err) { logEvent('mercado-erro', { fase: 'gold', erro: String(err?.message || err) }); }
+            }
             let data;
             try { data = await gameApi(MARKET_URL); }
             catch (err) {
@@ -1896,10 +1908,11 @@
                 ofertas[key] = { moeda: marketCurName(cur), total: cands.length, menor: cands.length ? cands[0].price : null, dentro: dentro.reduce((a, c) => a + c.buyable, 0) };
                 for (const c of dentro) {
                     if (buys >= MARKET_MAX_BUYS_PER_SCAN) break;
-                    const falta = marketQty(e) - marketGot(e);
+                    const falta = marketAll(e) ? Infinity : marketQty(e) - marketGot(e);
                     if (falta <= 0) break;
                     let want = Math.min(falta, c.buyable);
                     const saldo = marketBalance(cur);
+                    if (saldo == null && marketAll(e)) { ofertas[key].semSaldo = true; break; }   // sem limite só compra com o saldo conhecido
                     if (saldo != null) want = Math.min(want, Math.max(0, Math.floor((saldo - marketKeep(cur)) / c.price)));
                     if (want <= 0) { ofertas[key].semGold = true; break; }   // `semGold` = sem saldo na moeda do pedido (gold ou diamonds)
                     buys++;
@@ -1920,7 +1933,7 @@
                     if (got > 0 && (resp == null || (cur === 'DIAMONDS' ? resp.diamonds : resp.gold) == null)) marketSpend(cur, got * c.price);
                     e.got = marketGot(e) + got;
                     if (got > 0 && r.kind === 'item') marketFamilyNoteBought();   // v3.59.0: a próxima viagem leva para a família
-                    logEvent('mercado-compra', { item: r.name, kind: r.kind, refId: r.refId, moeda: marketCurName(cur), preco: c.price, pedido: want, comprado: got, total: `${marketGot(e)}/${marketQty(e)}`, anuncios: c.ids.length, gold: marketGold, diamonds: marketDiamonds, motivo, resposta: marketRespSummary(resp) });
+                    logEvent('mercado-compra', { item: r.name, kind: r.kind, refId: r.refId, moeda: marketCurName(cur), preco: c.price, pedido: want, comprado: got, total: `${marketGot(e)}/${marketAll(e) ? 'sem limite' : marketQty(e)}`, anuncios: c.ids.length, gold: marketGold, diamonds: marketDiamonds, motivo, resposta: marketRespSummary(resp) });
                     compras.push({ item: r.name, qtd: got, preco: c.price, moeda: marketCurName(cur), feito: marketEntryDone(e), resposta: got === want ? undefined : marketRespSummary(resp) });
                     marketHistAdd({ item: r.name, qtd: got, pedido: want, preco: c.price, moeda: marketCurName(cur), total: got * c.price, erro: got > 0 ? undefined : 'o jogo não confirmou a compra' });
                     if (got < want) break;   // o jogo não confirmou tudo (alguém comprou antes?): a próxima leitura vê o que sobrou
@@ -14565,7 +14578,7 @@ Em ${new Date().toLocaleString('pt-BR')}`, color: erro ? 0xed4245 : 0xfee75c }],
         const all = FB_ALL_RE.test(l);
         if (all) { const e = parseFastBuyLine(l.replace(FB_ALL_RE, '1 ')); return e ? Object.assign(e, { qty: 0, all: true }) : null; }
         const comPreco = typeof parseMarketLine === 'function' ? parseMarketLine(l) : null;
-        if (comPreco) return { item: comPreco.item, qty: comPreco.qty, max: comPreco.max, cur: comPreco.cur };
+        if (comPreco && !comPreco.all) return { item: comPreco.item, qty: comPreco.qty, max: comPreco.max, cur: comPreco.cur };
         const m = l.match(/^(\d+)\s*[x×]?\s+(.+?)(?:\s+(gold|diamonds|diamantes|diamante|💎))?\s*$/i);
         if (!m) return null;
         const qty = parseInt(m[1], 10);
@@ -15639,7 +15652,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                         <div class="dn-actions">
                             <button type="button" class="dn-btn dn-btn--ghost dn-btn--sm" id="pg-dn-market-hist-clear" title="Apaga a lista de últimas compras deste painel (o log do script continua).">Limpar últimas compras</button>
                         </div>
-                        <p class="dn-help">Uma linha por pedido: <b>quantidade item preço gold</b> ou <b>quantidade item preço diamantes</b> (ex.: <b>1 Poke Ball 300 gold</b>, <b>5 Rare Candy 40 diamantes</b>). A moeda no fim é obrigatória; o preço é por unidade (<b>5.000</b>, <b>5k</b> e <b>1,5m</b> valem) e o nome é o do jogo (ex.: Rare Candy, Ultra Ball). O intervalo é sorteado entre os dois valores a cada leitura (máximo 0 = fixo). A cada leitura o script compra o anúncio mais barato dentro do preço, na moeda do pedido (nunca o próprio anúncio), até fechar a quantidade; o comprado fica salvo e sobrevive à recarga. Não precisa de viagem: o jogo deixa comprar no Mercado Global durante a hunt (só VIP). Os itens da lista ficam fora da venda de drops e do guardar na cidade. Avisos no canal de Alertas.</p>
+                        <p class="dn-help">Uma linha por pedido: <b>quantidade item preço gold</b> ou <b>quantidade item preço diamantes</b> (ex.: <b>1 Poke Ball 300 gold</b>, <b>5 Rare Candy 40 diamantes</b>). No lugar da quantidade, <b>tudo</b> = sem limite: compra SEMPRE que houver anúncio até o preço, enquanto sobrar saldo acima da reserva (ex.: <b>tudo Bronze Boss Token 8m gold</b>). A moeda no fim é obrigatória; o preço é por unidade (<b>5.000</b>, <b>5k</b> e <b>1,5m</b> valem) e o nome é o do jogo (ex.: Rare Candy, Ultra Ball). O intervalo é sorteado entre os dois valores a cada leitura (máximo 0 = fixo). A cada leitura o script compra o anúncio mais barato dentro do preço, na moeda do pedido (nunca o próprio anúncio), até fechar a quantidade; o comprado fica salvo e sobrevive à recarga. Não precisa de viagem: o jogo deixa comprar no Mercado Global durante a hunt (só VIP). Os itens da lista ficam fora da venda de drops e do guardar na cidade. Avisos no canal de Alertas.</p>
                     </div>
                     <div class="dn-section">
                         <h3>💰 Minhas vendas <span class="spacer"></span><label class="dn-toggle"><input id="pg-dn-market-sold" type="checkbox"><span class="sw"></span>Avisar</label></h3>
@@ -16233,16 +16246,16 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             let vi = 0;
             $('#pg-dn-market-items').innerHTML = lines.map(l => {
                 const e = parseMarketLine(l);
-                if (!e) return `<li class="bad"><span class="m">✖</span><span>${escHtml(l)}</span><span class="hint">use "quantidade item preço gold" ou "... diamantes"</span></li>`;
+                if (!e) return `<li class="bad"><span class="m">✖</span><span>${escHtml(l)}</span><span class="hint">use "quantidade item preço gold" ou "... diamantes" (quantidade "tudo" = sem limite)</span></li>`;
                 const it = list[vi++];
                 const feito = marketEntryDone(it), r = marketResolve(it), of = marketLast?.ofertas?.[marketKey(it)];
                 const hint = !r ? (marketCatalog ? 'nome não existe no catálogo do jogo nem no do mercado (confira o nome)' : typeof itemsCatalog !== 'undefined' && itemsCatalog ? 'nome fora do catálogo público; confiro no catálogo do mercado na próxima leitura' : 'catálogo ainda não carregado')
                     : feito ? `${r.name} · comprado`
                     : !of ? `${r.name} · mercado ainda não lido`
                     : of.erro ? of.erro
-                    : of.total ? `mais barato ${fmtNum(of.menor)} ${of.moeda || 'gold'} · ${fmtNum(of.dentro)} un. dentro do preço${of.semGold ? ` · sem ${of.moeda || 'gold'} (reserva)` : ''}` : `nenhum anúncio em ${marketCurName(marketCur(it))}`;
+                    : of.total ? `mais barato ${fmtNum(of.menor)} ${of.moeda || 'gold'} · ${fmtNum(of.dentro)} un. dentro do preço${of.semGold ? ` · sem ${of.moeda || 'gold'} (reserva)` : ''}${of.semSaldo ? ` · saldo de ${of.moeda || 'gold'} ainda não lido` : ''}` : `nenhum anúncio em ${marketCurName(marketCur(it))}`;
                 const ruim = !r && !!marketCatalog;   // só é ✖ depois de o mercado também não conhecer o nome
-                return `<li class="${feito ? 'done' : r || !ruim ? 'cur' : 'bad'}"><span class="m">${feito ? '✔' : r ? '▶' : ruim ? '✖' : '…'}</span><span>${fmtNum(marketGot(it))}/${fmtNum(marketQty(it))} ${escHtml(it.item)} · ${fmtNum(marketMax(it))} ${marketCurName(marketCur(it))}</span><span class="hint">${escHtml(hint)}</span></li>`;
+                return `<li class="${feito ? 'done' : r || !ruim ? 'cur' : 'bad'}"><span class="m">${feito ? '✔' : r ? '▶' : ruim ? '✖' : '…'}</span><span>${fmtNum(marketGot(it))}/${marketAll(it) ? '∞' : fmtNum(marketQty(it))} ${escHtml(it.item)} · ${fmtNum(marketMax(it))} ${marketCurName(marketCur(it))}</span><span class="hint">${escHtml(hint)}</span></li>`;
             }).join('');
             const hist = marketHistory();
             const quando = (ts) => new Date(ts).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -16251,7 +16264,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 : `<li class="bad"><span class="m">✖</span><span>${escHtml(quando(h.at))} · ${h.venda ? 'anúncio ' : ''}${fmtNum(h.pedido || 0)} ${escHtml(h.item)} a ${fmtNum(h.preco)} ${escHtml(h.moeda)}</span><span class="hint">${escHtml(h.erro || 'falhou')}</span></li>`).join('')
                 : '<li class="done"><span class="m">·</span><span>nenhuma compra ainda neste painel</span></li>';
             $('#pg-dn-market-hist-sum').textContent = hist.length ? `(${hist.filter(h => h.qtd > 0).length} feita(s), ${hist.filter(h => !(h.qtd > 0)).length} falha(s); últimas ${MARKET_HIST_MAX})` : '';
-            const salvo = JSON.stringify(list.map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])) === JSON.stringify(marketList().map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)]));
+            const salvo = JSON.stringify(list.map(e => [e.item, marketQtyText(e), marketMax(e), marketCur(e)])) === JSON.stringify(marketList().map(e => [e.item, marketQtyText(e), marketMax(e), marketCur(e)]));
             $('#pg-dn-flip-status').textContent = marketFlipStatus(d);   // v3.69.0
             $('#pg-dn-market-status').textContent = `${marketStatus(d)}${!salvo ? ' · (lista alterada: salve)' : ''}${ruins.length ? ` · ${ruins.length} linha(s) inválida(s)` : ''}`;
         }
@@ -17727,7 +17740,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
             const ligouFarm = draft.farmEnabled && !cfg.farmEnabled;
             const farmAntes = JSON.stringify([cfg.farmEnabled, farmList(cfg).map(e => [e.item, farmQty(e), e.hunt])]);
             const soldAntes = Boolean(cfg.marketSoldAlert);
-            const marketAntes = JSON.stringify([cfg.marketSoldAlert, cfg.marketEnabled, cfg.marketFlipEnabled, cfg.marketFlipItem, cfg.marketFlipBuyMax, cfg.marketFlipSellPrice, cfg.marketFlipDiamondMax, cfg.marketFlipKeep, cfg.marketFlipBuyGold, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])]);   // v3.53.0
+            const marketAntes = JSON.stringify([cfg.marketSoldAlert, cfg.marketEnabled, cfg.marketFlipEnabled, cfg.marketFlipItem, cfg.marketFlipBuyMax, cfg.marketFlipSellPrice, cfg.marketFlipDiamondMax, cfg.marketFlipKeep, cfg.marketFlipBuyGold, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQtyText(e), marketMax(e), marketCur(e)])]);   // v3.53.0
             const clanAntes = JSON.stringify([cfg.clanEnabled, cfg.clanRoute, cfg.clanKey]);
             const profAntes = JSON.stringify([cfg.profRankupEnabled, cfg.profRoute, cfg.profFromDepot, cfg.profFromFamily]);   // v3.52.0
             const ligouProf = draft.profRoute && !cfg.profRoute;
@@ -17791,7 +17804,7 @@ ${SUPPLY_KINDS.map(k => `                    <div class="dn-section">
                 if (guildOn()) setTimeout(() => guildRequest('salvar'), 500);
             }
             if (cfg.marketSoldAlert && !soldAntes) marketSoldReset();   // v3.91.0: ligou agora = a 1ª leitura só memoriza o histórico
-            if (JSON.stringify([cfg.marketSoldAlert, cfg.marketEnabled, cfg.marketFlipEnabled, cfg.marketFlipItem, cfg.marketFlipBuyMax, cfg.marketFlipSellPrice, cfg.marketFlipDiamondMax, cfg.marketFlipKeep, cfg.marketFlipBuyGold, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQty(e), marketMax(e), marketCur(e)])]) !== marketAntes) { marketRearm(); if (marketOn() || marketFlipOn() || marketSoldOn()) setTimeout(() => marketTick(), 500); }   // v3.53.0: mercado mudou: lê já
+            if (JSON.stringify([cfg.marketSoldAlert, cfg.marketEnabled, cfg.marketFlipEnabled, cfg.marketFlipItem, cfg.marketFlipBuyMax, cfg.marketFlipSellPrice, cfg.marketFlipDiamondMax, cfg.marketFlipKeep, cfg.marketFlipBuyGold, cfg.marketEveryMin, cfg.marketEveryMaxMin, cfg.marketKeepGold, cfg.marketKeepDiamonds, marketList(cfg).map(e => [e.item, marketQtyText(e), marketMax(e), marketCur(e)])]) !== marketAntes) { marketRearm(); if (marketOn() || marketFlipOn() || marketSoldOn()) setTimeout(() => marketTick(), 500); }   // v3.53.0: mercado mudou: lê já
             if (JSON.stringify([cfg.farmEnabled, farmList(cfg).map(e => [e.item, farmQty(e), e.hunt])]) !== farmAntes) { // farm mudou: esquece pulos e replaneja já
                 farmReset();
                 if (!farmOn() && (farmTarget || farmFrom)) farmReturn('farm desligado');

@@ -145,6 +145,11 @@ Estas regras vêm do código-fonte do PokeGrid (`index.html`, funções `injectS
   "🧾 Últimas compras" na aba (compras e falhas, 30 por conta, em `localStorage.pgDiscordNotifyMarket` — FORA do cfg, não entra no
   Exportar/Importar; `marketHistAdd`/`marketHistory`; botão "Limpar últimas compras"). Logs
   `mercado-campos`, `mercado`, `mercado-compra`, `mercado-erro`, `mercado-zerado`. Teste: `node test/market.test.js` (`loadMarketModule`).
+  v3.102.0 (pedido do usuário em 02/01/2027: "sempre comprar Bronze Boss Token se o preço for x ou menor, sem limite de quantidade"):
+  `tudo`/`sempre` no lugar da quantidade (`tudo Bronze Boss Token 8m gold`) = pedido SEM LIMITE (`{ all: true, qty: 0 }`, `marketAll`;
+  chave `…|tudo`): nunca conclui (`marketEntryDone` falso), compra todo anúncio até o preço a cada leitura (ainda 6 compras por leitura);
+  o único freio é a reserva — pedido sem limite em gold lê `GET /api/game/shop` antes e NÃO compra com saldo desconhecido
+  (`ofertas[key].semSaldo`). O Fast Buy ignora `all` do `parseMarketLine` (tem o `tudo` dele). Caso 15 do `test/market.test.js`.
   v3.69.0 **Revenda em ciclo** (pedido do usuário em 04/12/2026: "compro Boss Token por 1 diamante, vendo por 109.999.999 gold, compro
   diamante a ~7.000.000 gold e compro mais token, em loop"): bloco "🔁 Revenda em ciclo" da aba Mercado, `cfg.marketFlipEnabled`/
   `marketFlipItem`/`marketFlipBuyMax` (diamonds por unidade)/`marketFlipSellPrice` (gold por unidade)/`marketFlipDiamondMax` (gold por
